@@ -96,12 +96,21 @@ Workspace data is stored as JSON under the OS app-data directory
 
 ## Screens
 
+The four screens form a single guided flow, and every page states which step it is and what to do
+next. The sidebar marks completed steps with a check.
+
 1. **Import** (`/import`) - upload PDF/DOCX or paste text; see detected sections and parser notes.
 2. **Master profile** (`/profile`) - adaptive interview ranked by information gain, plus the
    provenanced career timeline.
 3. **Critique** (`/critique`) - rubric scores, prioritized findings, and grounded rewrites.
 4. **Target job** (`/tailor`) - fetch or paste a posting, inspect requirement coverage, generate a
    variant, audit provenance line by line, review open gaps.
+
+UI conventions live in `src/app/globals.css` (design tokens, components) and
+`src/components/` (`ui.tsx` for page header/empty state/step rail, `icons.tsx` for the inline icon
+set, `resume-document.tsx` for the print-style preview). Fonts are self-hosted through the `geist`
+package, so the build needs no network access. Each page implements its own loading, empty, and
+error states; empty states always name the next action.
 
 ## Grounding guard in detail
 

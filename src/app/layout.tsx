@@ -1,15 +1,18 @@
 import type { Metadata } from "next";
+import { GeistSans } from "geist/font/sans";
+import { GeistMono } from "geist/font/mono";
 import "./globals.css";
 import { Sidebar } from "@/components/sidebar";
 
 export const metadata: Metadata = {
   title: "Resume Intelligence",
-  description: "Grounding-first resume critique and tailoring",
+  description:
+    "Build a grounded master profile, get an executive-grade critique, and tailor your resume to a target role without inventing facts.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>
       <body>
         <div className="shell">
           <Sidebar />
