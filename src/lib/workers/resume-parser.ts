@@ -1,0 +1,368 @@
+import { z } from "zod";
+import {
+  detectSectionHeading,
+  findVagueness,
+  hasMetric,
+  isBulletLine,
+  normalizeText,
+  parseDateRange,
+  stripBulletPrefix,
+  toLines,
+} from "../ingest/text";
+import { provenanceId, ProvenanceSchema, type Provenance } from "../schemas/provenance";
+
+export const ParsedBulletSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  provenanceId: z.string(),
+  hasMetric: z.boolean(),
+  vagueReasons: z.array(z.string()),
+  section: z.string(),
+});
+export type ParsedBullet = z.infer<typeof ParsedBulletSchema>;
+
+export const ParsedRoleSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  organization: z.string(),
+  location: z.string().optional(),
+  dates: z.object({ start: z.string(), end: z.string(), raw: z.string() }).optional(),
+  bullets: z.array(ParsedBulletSchema),
+  provenanceId: z.string(),
+  confidence: z.number(),
+});
+export type ParsedRole = z.infer<typeof ParsedRoleSchema>;
+
+export const ParsedResumeSchema = z.object({
+  id: z.string(),
+  sourceLabel: z.string(),
+  rawText: z.string(),
+  sections: z.array(z.object({ kind: z.string(), label: z.string(), lineStart: z.number() })),
+  identity: z.object({
+    name: z.string(),
+    headline: z.string(),
+    email: z.string(),
+    phone: z.string(),
+    location: z.string(),
+    links: z.array(z.string()),
+  }),
+  summary: z.string(),
+  roles: z.array(ParsedRoleSchema),
+  skills: z.array(z.string()),
+  education: z.array(z.object({ credential: z.string(), institution: z.string(), raw: z.string() })),
+  certifications: z.array(z.string()),
+  projects: z.array(z.object({ name: z.string(), description: z.string(), raw: z.string() })),
+  unparsedLines: z.array(z.string()),
+  provenance: z.array(ProvenanceSchema),
+  diagnostics: z.array(z.string()),
+});
+export type ParsedResume = z.infer<typeof ParsedResumeSchema>;
+
+const EMAIL_RE = /[\w.+-]+@[\w-]+\.[\w.]{2,}/;
+const PHONE_RE = /(?:\+?\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/;
+const URL_RE = /https?:\/\/[^\s)>\]]+|(?:www\.|linkedin\.com\/|github\.com\/)[^\s,;)]+/i;
+const LOCATION_RE = /^([A-Z][A-Za-z.\- ]+),\s*([A-Z]{2}|[A-Z][a-z]+)(,\s*[A-Za-z ]+)?$/;
+const ROLE_SPLIT_RE = /\s+(?:[-–—|•·]|at|\bat\b)\s+/;
+
+function looksLikePersonName(line: string): boolean {
+  const words = line.trim().split(/\s+/);
+  if (words.length < 2 || words.length > 5) return false;
+  if (EMAIL_RE.test(line) || URL_RE.test(line) || PHONE_RE.test(line)) return false;
+  return words.every((w) => /^[A-Z][A-Za-z'’.\-]*$/.test(w));
+}
+
+function splitTitleOrg(header: string): { title: string; organization: string } {
+  const parts = header.split(ROLE_SPLIT_RE).map((p) => p.trim()).filter(Boolean);
+  if (parts.length >= 2) {
+    return { title: parts[0] ?? header, organization: parts.slice(1).join(", ") };
+  }
+  return { title: header, organization: "" };
+}
+
+/** "Northwind Payments, San Francisco, CA" -> org + location, so the employer field stays clean. */
+export function splitOrgLocation(value: string): { organization: string; location?: string } {
+  const match = /^(.*?),\s*([A-Z][A-Za-z.'\- ]+,\s*[A-Z]{2}(?:,\s*[A-Za-z ]+)?)$/.exec(value.trim());
+  if (match?.[1] && match[2]) return { organization: match[1].trim(), location: match[2].trim() };
+  const remote = /^(.*?),\s*(remote)$/i.exec(value.trim());
+  if (remote?.[1]) return { organization: remote[1].trim(), location: "Remote" };
+  return { organization: value.trim() };
+}
+
+export interface ParseInput {
+  text: string;
+  sourceLabel: string;
+  resumeId?: string;
+}
+
+/**
+ * resume_parser: raw resume text -> sectioned document tree + verbatim claims with provenance.
+ * Deterministic: no model calls, no invented values.
+ */
+export function parseResume(input: ParseInput): ParsedResume {
+  const resumeId = input.resumeId ?? "resume_v1";
+  const normalized = normalizeText(input.text);
+  const lines = toLines(normalized);
+  const diagnostics: string[] = [];
+  const provenance: Provenance[] = [];
+
+  function addProvenance(quote: string, confidence: number): string {
+    const id = provenanceId("pv", provenance.length + 1);
+    provenance.push({
+      id,
+      sourceType: "resume",
+      sourceRef: resumeId,
+      quote: quote.trim(),
+      confidence,
+    });
+    return id;
+  }
+
+  const sections: ParsedResume["sections"] = [];
+  const sectionOf: string[] = new Array(lines.length).fill("header");
+  let currentSection = "header";
+  let skipUntilNextHeading = false;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (i === 0 || i === 1) continue;
+    const heading = detectSectionHeading(line.text);
+    if (heading) {
+      currentSection = heading.kind;
+      sections.push({ kind: heading.kind, label: heading.label, lineStart: i });
+      skipUntilNextHeading = true;
+      sectionOf[i] = "heading";
+      continue;
+    }
+    if (skipUntilNextHeading) {
+      skipUntilNextHeading = false;
+    }
+    sectionOf[i] = currentSection;
+  }
+
+  const headerLines = lines.filter((_, i) => sectionOf[i] === "header");
+  const identity = {
+    name: "",
+    headline: "",
+    email: "",
+    phone: "",
+    location: "",
+    links: [] as string[],
+  };
+
+  for (const line of headerLines) {
+    const email = EMAIL_RE.exec(line.text)?.[0];
+    if (email && !identity.email) identity.email = email;
+    const phone = PHONE_RE.exec(line.text)?.[0];
+    if (phone && !identity.phone) identity.phone = phone.trim();
+    const urlMatches = line.text.match(new RegExp(URL_RE.source, "gi"));
+    if (urlMatches) {
+      for (const url of urlMatches) {
+        const clean = url.replace(/[.,;]+$/, "");
+        if (!identity.links.includes(clean)) identity.links.push(clean);
+      }
+    }
+    const loc = LOCATION_RE.exec(line.text.trim());
+    if (loc && !identity.location && !/inc|ltd|llc|corp/i.test(loc[1] ?? "")) {
+      identity.location = line.text.trim();
+    }
+    if (!identity.name && looksLikePersonName(line.text)) {
+      identity.name = line.text.trim();
+    }
+  }
+
+  const firstContent = lines.find((l) => l.text.trim().length > 0);
+  if (firstContent && !identity.name && looksLikePersonName(firstContent.text)) {
+    identity.name = firstContent.text.trim();
+  }
+  const nameIdx = firstContent ? lines.indexOf(firstContent) : -1;
+  if (nameIdx >= 0 && lines[nameIdx + 1] && !identity.headline && sectionOf[nameIdx + 1] === "header") {
+    const candidate = lines[nameIdx + 1]!.text;
+    if (!EMAIL_RE.test(candidate) && !URL_RE.test(candidate) && !PHONE_RE.test(candidate)) {
+      identity.headline = candidate;
+    }
+  }
+  if (!identity.name) {
+    diagnostics.push("identity: no candidate name detected in the header - add it in the profile editor");
+  }
+
+  function sectionText(kind: string): string[] {
+    return lines.filter((_, i) => sectionOf[i] === kind).map((l) => l.text);
+  }
+
+  const summaryLines = sectionText("summary");
+  const summary = summaryLines.join(" ").trim();
+
+  // ---- experience -------------------------------------------------------
+  const expIndices = lines.map((_, i) => i).filter((i) => sectionOf[i] === "experience");
+  const roles: ParsedRole[] = [];
+
+  if (expIndices.length === 0) {
+    diagnostics.push("experience: no experience section heading found; using date-bearing lines as role anchors");
+  }
+  const anchorIndices = (expIndices.length > 0 ? expIndices : lines.map((_, i) => i)).filter(
+    (i) => !isBulletLine(lines[i]!.text) && Boolean(parseDateRange(lines[i]!.text)),
+  );
+
+  anchorIndices.forEach((lineIndex, idx) => {
+    const dateLine = lines[lineIndex]!;
+    const dateMatch = parseDateRange(dateLine.text)!;
+
+    const sameLineHead = dateLine.text.slice(0, dateMatch.startIndex).trim().replace(/[|,\-–—\s]+$/, "");
+    const afterDate = dateLine.text.slice(dateMatch.endIndex).trim().replace(/^[|,\-–—\s]+/, "");
+    let title = "";
+    let organization = "";
+    let location: string | undefined;
+
+    if (sameLineHead.length > 2) {
+      const parts = splitTitleOrg(sameLineHead);
+      title = parts.title;
+      organization = parts.organization;
+      if (afterDate) location = afterDate;
+    } else {
+      // Header block: walk back over contiguous non-bullet lines until a blank line,
+      // a previous role's bullets, or a section boundary.
+      const block: string[] = [];
+      for (let back = 1; back <= 4; back += 1) {
+        const prev = lines[lineIndex - back];
+        if (!prev) break;
+        if (prev.blankBefore && back > 1) break;
+        if (isBulletLine(prev.text)) break;
+        if (parseDateRange(prev.text)) break;
+        if (sectionOf[prev.index] === "heading") break;
+        if (sectionOf[prev.index] !== "experience" && expIndices.length > 0) break;
+        block.unshift(prev.text);
+      }
+      if (block.length >= 2) {
+        const withLocation = block.filter((l) => /\b[A-Z][a-z]+,\s*[A-Z]{2}\b/.test(l));
+        const withoutLocation = block.filter((l) => !withLocation.includes(l));
+        title = withoutLocation[0] ?? block[0]!;
+        organization = withoutLocation[1] ?? block[1] ?? "";
+        location =
+          withoutLocation[2] ??
+          withLocation[0]?.replace(/^.*?[,\s]([A-Z][a-z]+,\s*[A-Z]{2}.*)$/, "$1");
+      } else if (block.length === 1) {
+        const parts = splitTitleOrg(block[0]!);
+        title = parts.title;
+        organization = parts.organization;
+      }
+    }
+
+    const nextAnchor = anchorIndices[idx + 1];
+    const bodyLines: string[] = [];
+    for (let i = lineIndex + 1; i < lines.length; i += 1) {
+      const line = lines[i]!;
+      if (sectionOf[i] !== "experience" && expIndices.length > 0) break;
+      if (parseDateRange(line.text) && !isBulletLine(line.text)) break;
+      // bullets run until the next role or section; stray non-bullet lines belong to the next header
+      if (!isBulletLine(line.text) && !bodyLines.length && line.blankBefore && nextAnchor && nextAnchor - i <= 4) {
+        continue;
+      }
+      if (!isBulletLine(line.text) && nextAnchor && nextAnchor - i <= 4) continue;
+      bodyLines.push(line.text);
+    }
+
+    const bullets: ParsedBullet[] = [];
+    let carry = "";
+    const flush = () => {
+      if (!carry) return;
+      const provId = addProvenance(carry, 0.95);
+      bullets.push({
+        id: `${resumeId}.b${idx + 1}.${bullets.length + 1}`,
+        text: carry.replace(/\s+/g, " ").trim(),
+        provenanceId: provId,
+        hasMetric: hasMetric(carry),
+        vagueReasons: findVagueness(carry),
+        section: "experience",
+      });
+      carry = "";
+    };
+    for (const raw of bodyLines) {
+      const isBullet = isBulletLine(raw);
+      const text = stripBulletPrefix(raw);
+      if (!text) continue;
+      if (isBullet) {
+        flush();
+        carry = text;
+      } else if (carry && !/[.!?]$/.test(carry)) {
+        carry = `${carry} ${text}`;
+      } else {
+        flush();
+        carry = text;
+      }
+    }
+    flush();
+
+    const cleanedOrg = splitOrgLocation(organization);
+    if (!location && cleanedOrg.location) location = cleanedOrg.location;
+    const finalOrg = cleanedOrg.organization || organization;
+    const roleProv = addProvenance(`${title} ${finalOrg} ${dateMatch.raw}`.trim(), 0.9);
+    roles.push({
+      id: `${resumeId}.role${idx + 1}`,
+      title: title || "(title not detected)",
+      organization: finalOrg || "(organization not detected)",
+      location,
+      dates: { start: dateMatch.start, end: dateMatch.end, raw: dateMatch.raw },
+      bullets,
+      provenanceId: roleProv,
+      confidence: title && finalOrg ? 0.9 : 0.6,
+    });
+  });
+
+  if (roles.length === 0) {
+    diagnostics.push("experience: no roles with date ranges detected; add roles manually or check the input layout");
+  }
+
+  // ---- skills ------------------------------------------------------------
+  const skillRaw = sectionText("skills").join(", ");
+  const skills = Array.from(
+    new Set(
+      skillRaw
+        .split(/[,;|•·\n]|\s{3,}/)
+        .map((s) => s.replace(/^[-*]\s*/, "").trim())
+        .filter((s) => s.length > 1 && s.length < 40),
+    ),
+  );
+
+  // ---- education ---------------------------------------------------------
+  const eduLines = sectionText("education");
+  const education: ParsedResume["education"] = [];
+  for (let i = 0; i < eduLines.length; i += 1) {
+    const line = eduLines[i]!;
+    const next = eduLines[i + 1];
+    if (!line) continue;
+    if (/^(bachelor|master|phd|doctor|associate|mba|b\.?s\.?|m\.?s\.?|b\.a\.?|m\.a\.?)/i.test(line) || next) {
+      const credential = line.trim();
+      const institution = next && !/^(bachelor|master|phd|mba)/i.test(next) ? next.trim() : "";
+      if (institution) i += 1;
+      if (credential) education.push({ credential, institution, raw: `${credential} ${institution}`.trim() });
+    }
+  }
+
+  const certifications = sectionText("certifications").map((l) => stripBulletPrefix(l));
+  const projects = sectionText("projects").map((l) => {
+    const text = stripBulletPrefix(l);
+    const [name, ...rest] = text.split(/[:|-]/);
+    return { name: (name ?? text).trim(), description: rest.join(" ").trim(), raw: text };
+  });
+
+  const unparsedLines = lines
+    .filter((_, i) => sectionOf[i] === "custom")
+    .map((l) => l.text);
+
+  return {
+    id: resumeId,
+    sourceLabel: input.sourceLabel,
+    rawText: normalized,
+    sections,
+    identity,
+    summary,
+    roles,
+    skills,
+    education,
+    certifications,
+    projects,
+    unparsedLines,
+    provenance,
+    diagnostics,
+  };
+}
