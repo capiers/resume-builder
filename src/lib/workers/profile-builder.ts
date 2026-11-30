@@ -26,10 +26,12 @@ function monthValue(v: string | undefined): number {
 function toRole(parsed: ParsedRole, existing?: Role): Role {
   return {
     id: existing?.id ?? parsed.id,
-    title: parsed.title,
-    organization: parsed.organization,
-    location: parsed.location,
-    dates: parsed.dates ? { start: parsed.dates.start, end: parsed.dates.end } : existing?.dates,
+    title: existing?.title ?? parsed.title,
+    organization: existing?.organization ?? parsed.organization,
+    location: existing?.location ?? parsed.location,
+    // A confirmed role's details came from the user, so a later re-import must not
+    // silently revert a corrected title, employer, or date span.
+    dates: existing?.confirmed && existing.dates ? existing.dates : parsed.dates ? { start: parsed.dates.start, end: parsed.dates.end } : existing?.dates,
     summary: existing?.summary,
     skills: existing?.skills ?? [],
     confirmed: existing?.confirmed ?? false,
@@ -73,6 +75,18 @@ export function buildProfile(input: {
   const provenance = [...base.provenance, ...input.parsed.provenance];
   const provById = new Map(provenance.map((p) => [p.id, p]));
 
+  /** Find the provenance record that quotes a given text, exactly or as a substring. */
+  function provLookup(quote: string): string | undefined {
+    const target = normalize(quote);
+    if (!target) return undefined;
+    const exact = provenance.find((p) => normalize(p.quote) === target);
+    if (exact) return exact.id;
+    const partial = provenance.find(
+      (p) => normalize(p.quote).includes(target) || target.includes(normalize(p.quote)),
+    );
+    return partial?.id;
+  }
+
   const roles: Role[] = [];
   if (input.parsed.roles.length === 0) {
     // Interview-only update (or a parse that found no roles): keep what the profile already has.
@@ -99,12 +113,16 @@ export function buildProfile(input: {
   for (const name of input.parsed.skills) {
     const key = normalize(name);
     if (!key || skillMap.has(key)) continue;
+    // The skills section heading line is the source for a listed skill.
+    const sourceLine =
+      input.parsed.provenance.find((p) => normalize(p.quote).includes(key)) ??
+      input.parsed.provenance.find((p) => p.quote.length > 0 && normalize(p.quote).split(/[,;]/).some((part) => normalize(part) === key));
     skillMap.set(key, {
       id: `skill.${key.replace(/\s+/g, "-")}`,
       name,
       proficiency: "proficient",
       category: SKILL_CATEGORY(name),
-      provenanceIds: [],
+      provenanceIds: sourceLine ? [sourceLine.id] : [],
       confirmed: false,
     });
   }
@@ -127,8 +145,8 @@ export function buildProfile(input: {
     roles,
     // Interview-only merges must not wipe skills either.
     skills: input.parsed.roles.length === 0 ? base.skills : [...skillMap.values()],
-    education: profileEducation(base, input.parsed),
-    certifications: mergeCertifications(base, input.parsed),
+    education: profileEducation(base, input.parsed, provLookup),
+    certifications: mergeCertifications(base, input.parsed, provLookup),
     domainContext: base.domainContext,
     preferences: base.preferences,
     unverifiedClaims: base.unverifiedClaims,
@@ -144,37 +162,50 @@ function sameOrg(parsed: ParsedRole, role: Role): boolean {
   return normalize(parsed.organization) === normalize(role.organization);
 }
 
-function profileEducation(base: CandidateProfile, parsed: ParsedResume): CandidateProfile["education"] {
+/** Education and certifications must cite their own line, never an unrelated record. */
+function profileEducation(
+  base: CandidateProfile,
+  parsed: ParsedResume,
+  provLookup: (quote: string) => string | undefined,
+): CandidateProfile["education"] {
   const existing = [...base.education];
   for (const edu of parsed.education) {
     const dup = existing.some(
       (e) => normalize(e.credential) === normalize(edu.credential) && normalize(e.institution) === normalize(edu.institution),
     );
     if (dup) continue;
-    const prov = parsed.provenance.find((p) => p.quote.includes(edu.raw.slice(0, Math.min(24, edu.raw.length))));
+    const provIds = [edu.raw, edu.credential, edu.institution]
+      .map((quote) => (quote ? provLookup(quote) : undefined))
+      .filter((id): id is string => Boolean(id));
+    if (provIds.length === 0) continue;
     existing.push({
       id: `edu.${existing.length + 1}`,
       credential: edu.credential,
       institution: edu.institution,
-      provenanceIds: prov ? [prov.id] : parsed.provenance.length ? [parsed.provenance[parsed.provenance.length - 1]!.id] : [],
+      provenanceIds: [...new Set(provIds)],
     });
   }
-  return existing.filter((e) => e.provenanceIds.length > 0);
+  return existing;
 }
 
-function mergeCertifications(base: CandidateProfile, parsed: ParsedResume): CandidateProfile["certifications"] {
+function mergeCertifications(
+  base: CandidateProfile,
+  parsed: ParsedResume,
+  provLookup: (quote: string) => string | undefined,
+): CandidateProfile["certifications"] {
   const existing = [...base.certifications];
   for (const name of parsed.certifications) {
     if (existing.some((c) => normalize(c.name) === normalize(name))) continue;
-    const prov = parsed.provenance[parsed.provenance.length - 1];
+    const provId = provLookup(name);
+    if (!provId) continue;
     existing.push({
       id: `cert.${existing.length + 1}`,
       name,
       year: /\((\d{4})\)/.exec(name)?.[1],
-      provenanceIds: prov ? [prov.id] : [],
+      provenanceIds: [provId],
     });
   }
-  return existing.filter((c) => c.provenanceIds.length > 0);
+  return existing;
 }
 
 /**
@@ -210,16 +241,19 @@ function applyAnswers(
       continue;
     }
 
-    // Bullet-level answer: the answer adds evidence to that specific bullet.
+    // Bullet-level answer: the answer becomes an additional citable source for that
+    // bullet, so any number in the answer is grounded in the answer's own quote.
     const bulletOwner = next.roles.find((r) => r.bullets.some((b) => b.id === answer.targetId));
     if (bulletOwner) {
       const bullet = bulletOwner.bullets.find((b) => b.id === answer.targetId)!;
       bullet.provenanceIds = [...new Set([...bullet.provenanceIds, provId])];
-      if (answer.facts.text) {
-        bullet.text = answer.facts.text;
-        bullet.hasMetric = /\d/.test(answer.facts.text);
-      } else if (answer.facts.metric) {
-        bullet.text = `${bullet.text.replace(/\s*\(.*?\)\s*$/, "")} (${answer.facts.metric})`;
+      const enrichment = answer.facts.metric ?? answer.facts.text;
+      if (enrichment) {
+        bullet.text = enrichment.trim();
+        bullet.hasMetric = /\d/.test(enrichment);
+      } else if (!bullet.hasMetric && /\d/.test(answer.answer) && answer.answer.length <= 220) {
+        // A typed answer that states a result is itself the improved line.
+        bullet.text = answer.answer.trim();
         bullet.hasMetric = true;
       }
       bullet.vague = false;
@@ -255,14 +289,23 @@ function applyAnswers(
       continue;
     }
 
-    // Skill answer: confirm the skill and attach evidence.
+    // Skill answer: only an affirmative answer confirms a skill. A denial removes it.
     const skillKey = normalize(answer.facts.skill ?? answer.targetId);
     const skill = next.skills.find((s) => normalize(s.name) === skillKey || s.id === answer.targetId);
     if (skill) {
-      skill.provenanceIds = [...new Set([...skill.provenanceIds, provId])];
-      skill.confirmed = answer.facts.confirmed !== "false";
-      if (answer.facts.proficiency === "expert" || answer.facts.proficiency === "familiar") {
-        skill.proficiency = answer.facts.proficiency;
+      const verdict = skillVerdict(answer.answer, answer.facts.confirmed);
+      if (verdict === "denied") {
+        next.skills = next.skills.filter((s) => s.id !== skill.id);
+      } else if (verdict === "affirmed") {
+        skill.provenanceIds = [...new Set([...skill.provenanceIds, provId])];
+        skill.confirmed = true;
+        if (answer.facts.proficiency === "expert" || answer.facts.proficiency === "familiar") {
+          skill.proficiency = answer.facts.proficiency;
+        }
+      } else {
+        // Ambiguous answer: record it as evidence but keep the skill unconfirmed.
+        skill.provenanceIds = [...new Set([...skill.provenanceIds, provId])];
+        skill.confirmed = false;
       }
       next.updatedAt = now;
     }
@@ -270,12 +313,40 @@ function applyAnswers(
   return CandidateProfileSchema.parse(next);
 }
 
-function collectQuestions(profile: CandidateProfile): OpenQuestion[] {
+const DENIAL_RE =
+  /\b(never|not used|have not|haven't|haven't|no experience|without|didn't|did not|do not|don't|cannot|can't|unfamiliar|no knowledge)\b/i;
+const AFFIRM_RE =
+  /\b(yes|used|worked with|built|shipped|wrote|led|maintained|expert|proficient|familiar|daily|extensively|years?)\b/i;
+
+/**
+ * Decide whether an interview answer affirms or denies a skill. Denials win over
+ * affirmations when both appear ("I used it once, but never for production").
+ */
+export function skillVerdict(answer: string, explicit?: string): "affirmed" | "denied" | "ambiguous" {
+  if (explicit === "false") return "denied";
+  if (explicit === "true") return "affirmed";
+  if (DENIAL_RE.test(answer)) return "denied";
+  if (AFFIRM_RE.test(answer)) return "affirmed";
+  return "ambiguous";
+}
+
+function collectQuestions(
+  profile: CandidateProfile,
+  provenance: CandidateProfile["provenance"] = profile.provenance,
+): OpenQuestion[] {
   const questions: OpenQuestion[] = [];
   let n = 0;
+  // Question ids must be stable across merges so a later answer cannot overwrite
+  // an earlier one's provenance record. Base the suffix on the target entity.
   const add = (q: Omit<OpenQuestion, "id">) => {
     n += 1;
-    questions.push({ ...q, id: `q${n}` });
+    // Ids are derived from the entity and gap kind, never from list position, so an
+    // answer recorded for `role1.metric` stays distinct from `role2.metric`.
+    const entity = q.targetId.replace(/[^a-zA-Z0-9]+/g, "");
+    const id = `${q.kind}-${entity}`;
+    if (questions.some((existing) => existing.id === id)) return;
+    questions.push({ ...q, id });
+    void n;
   };
 
   if (!profile.identity.name) {

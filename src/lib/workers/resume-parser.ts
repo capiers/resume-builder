@@ -313,7 +313,8 @@ export function parseResume(input: ParseInput): ParsedResume {
   }
 
   // ---- skills ------------------------------------------------------------
-  const skillRaw = sectionText("skills").join(", ");
+  const skillLines = sectionText("skills");
+  const skillRaw = skillLines.join(", ");
   const skills = Array.from(
     new Set(
       skillRaw
@@ -322,6 +323,8 @@ export function parseResume(input: ParseInput): ParsedResume {
         .filter((s) => s.length > 1 && s.length < 40),
     ),
   );
+  // Each skills line is itself a provenance record, so a listed skill is never orphaned.
+  for (const line of skillLines) addProvenance(line, 0.9);
 
   // ---- education ---------------------------------------------------------
   const eduLines = sectionText("education");

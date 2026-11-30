@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-$base = "http://localhost:3411"
+$base = "http://localhost:3412"
 $headers = @{ "x-workspace-id" = "smoke" }
 
 $resume = @"
@@ -67,3 +67,4 @@ foreach ($fmt in @("md","txt","docx","pdf")) {
   $head = [System.IO.File]::ReadAllBytes($out)[0..4] -join ","
   Write-Output "EXPORT $fmt bytes=$len head=$head"
 }
+

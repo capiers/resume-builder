@@ -41,16 +41,32 @@ export async function fetchJobUrl(url: string, fetchImpl: typeof fetch = fetch):
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);
-    const response = await fetchImpl(parsed.toString(), {
-      redirect: "follow",
-      signal: controller.signal,
-      headers: {
-        "user-agent": BROWSER_UA,
-        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "accept-language": "en-US,en;q=0.9",
-      },
-    });
+    // Redirects are followed manually so every hop is re-validated. Following them
+    // automatically would let a public URL bounce the request into a private host.
+    let current = parsed;
+    let response: Response | undefined;
+    for (let hop = 0; hop < 5; hop += 1) {
+      response = await fetchImpl(current.toString(), {
+        redirect: "manual",
+        signal: controller.signal,
+        headers: {
+          "user-agent": BROWSER_UA,
+          accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "accept-language": "en-US,en;q=0.9",
+        },
+      });
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        if (!location) break;
+        current = assertHttpUrl(new URL(location, current).toString());
+        continue;
+      }
+      break;
+    }
     clearTimeout(timeout);
+    if (!response) {
+      return { url, ok: false, text: "", diagnostics: ["The server did not respond."] };
+    }
     const contentType = response.headers.get("content-type") ?? "";
     if (!response.ok) {
       const hint =

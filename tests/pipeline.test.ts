@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseResume } from "@/lib/workers/resume-parser";
 import { buildProfile, nextQuestionBatch } from "@/lib/workers/profile-builder";
-import { extractJobSpec, isolateJobBody, stripHtml, assertHttpUrl } from "@/lib/workers/job-fetcher";
+import { extractJobSpec, isolateJobBody, stripHtml, assertHttpUrl, fetchJobUrl } from "@/lib/workers/job-fetcher";
 import { critiqueResume } from "@/lib/workers/resume-critic";
 import { tailorResume, assertGrounded } from "@/lib/workers/resume-tailor";
 import { renderMarkdown, renderPlainText, renderDocx, renderPdf, layoutLint } from "@/lib/workers/renderer";
@@ -161,6 +161,27 @@ describe("job_fetcher_extractor", () => {
     expect(() => assertHttpUrl("javascript:alert(1)")).toThrow(/Only http/i);
     expect(() => assertHttpUrl("https://jobs.example.com/123")).not.toThrow();
   });
+
+  it("re-validates every redirect hop instead of following into a private host", async () => {
+    const calls: string[] = [];
+    const fakeFetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      calls.push(url);
+      if (url === "https://jobs.example.com/start") {
+        return new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data" } });
+      }
+      return new Response("<html><body>unexpected</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    }) as unknown as typeof fetch;
+
+    const result = await fetchJobUrl("https://jobs.example.com/start", fakeFetch);
+    expect(result.ok).toBe(false);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toBe("https://jobs.example.com/start");
+    expect(result.diagnostics.join(" ")).toMatch(/private/i);
+  });
 });
 
 describe("coverage", () => {
@@ -243,8 +264,34 @@ describe("resume_tailor", () => {
       ["Reduced latency by 40%"],
     );
     expect(guard.ok).toBe(false);
-    expect(guard.offending).toContain("92%");
+    // Tokens are normalized to value|unit so unit substitution cannot pass as a match.
+    expect(guard.offending).toContain("92|percent");
     expect(assertGrounded({ text: "Reduced latency by 40%", provenanceIds: ["pv-0001"] }, ["Reduced latency by 40%"]).ok).toBe(true);
+  });
+
+  it("rejects unit substitution and unquantified magnitude changes", () => {
+    // "840 days" and "840ms" are different claims even though the digits match.
+    const swapped = assertGrounded(
+      { text: "Cut latency to 840 days", provenanceIds: ["pv-0001"] },
+      ["Cut latency from 840ms to 210ms"],
+    );
+    expect(swapped.ok).toBe(false);
+
+    const thousand = assertGrounded(
+      { text: "Cut latency by 840ms for 6 million users", provenanceIds: ["pv-0001"] },
+      ["Cut latency by 840ms for 6 engineers"],
+    );
+    expect(thousand.ok).toBe(false);
+    expect(thousand.unsupportedWords).toContain("million");
+  });
+
+  it("rejects prose that introduces facts absent from the source", () => {
+    const invented = assertGrounded(
+      { text: "Cut latency by 840ms and won a Nobel prize", provenanceIds: ["pv-0001"] },
+      ["Cut latency by 840ms"],
+    );
+    expect(invented.ok).toBe(false);
+    expect(invented.unsupportedWords).toContain("nobel");
   });
 
   it("lists requirements the candidate cannot support", () => {
