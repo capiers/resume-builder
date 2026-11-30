@@ -33,7 +33,11 @@ function contactLine(resume: TailoredResume): string {
     .join(" | ");
 }
 
-export function renderMarkdown(resume: TailoredResume): string {
+/**
+ * Markdown export is the document the user sends to an employer, so it contains
+ * only resume content. Coverage gaps are surfaced through the API and UI instead.
+ */
+export function renderMarkdown(resume: TailoredResume, options: { includeGaps?: boolean } = {}): string {
   const out: string[] = [];
   out.push(`# ${resume.identity.name || "Candidate"}`);
   if (resume.identity.headline) out.push(`**${resume.identity.headline}**`);
@@ -73,7 +77,7 @@ export function renderMarkdown(resume: TailoredResume): string {
     out.push("");
   }
 
-  if (resume.gaps.length) {
+  if (options.includeGaps && resume.gaps.length) {
     out.push("## Coverage gaps (not included in the resume)", "");
     for (const gap of resume.gaps) out.push(`- ${gap.requirement}: ${gap.prompt}`);
     out.push("");

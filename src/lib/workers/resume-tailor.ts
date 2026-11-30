@@ -41,29 +41,195 @@ function tighten(text: string): string {
   return capitalized === text ? text : capitalized;
 }
 
-const NUMBER_RE = /\d[\d,.]*\s*(?:%|percent|x\b)?|\$\s?\d[\d,.]*/gi;
+const UNIT_CANON: Record<string, string> = {
+  "%": "percent",
+  percent: "percent",
+  pct: "percent",
+  x: "x",
+  ms: "ms",
+  s: "second",
+  sec: "second",
+  secs: "second",
+  second: "second",
+  seconds: "second",
+  min: "minute",
+  mins: "minute",
+  minute: "minute",
+  minutes: "minute",
+  h: "hour",
+  hr: "hour",
+  hrs: "hour",
+  hour: "hour",
+  hours: "hour",
+  day: "day",
+  days: "day",
+  week: "week",
+  weeks: "week",
+  month: "month",
+  months: "month",
+  year: "year",
+  years: "year",
+  k: "k",
+  m: "m",
+  mm: "m",
+  bn: "b",
+  b: "b",
+  billion: "b",
+  million: "m",
+  engineer: "engineer",
+  engineers: "engineer",
+  person: "person",
+  people: "person",
+  user: "user",
+  users: "user",
+  customer: "customer",
+  customers: "customer",
+  client: "client",
+  clients: "client",
+  partner: "partner",
+  partners: "partner",
+  team: "team",
+  teams: "team",
+  squad: "squad",
+  squads: "squad",
+  report: "report",
+  reports: "report",
+  request: "request",
+  requests: "request",
+  transaction: "transaction",
+  transactions: "transaction",
+  call: "call",
+  calls: "call",
+  account: "account",
+  accounts: "account",
+  gb: "gb",
+  tb: "tb",
+  pb: "pb",
+};
 
-function numbersIn(text: string): string[] {
-  return (text.match(NUMBER_RE) ?? []).map((n) => n.replace(/[\s,]/g, "").toLowerCase());
+const UNIT_WORDS = Object.keys(UNIT_CANON).sort((a, b) => b.length - a.length).join("|");
+
+/**
+ * Extract value+unit tokens. Unit fidelity matters: "840ms" must not be
+ * satisfied by "840" or "840 days", because those are different claims.
+ */
+export function numbersIn(text: string): string[] {
+  const re = new RegExp(
+    `(\\$\\s?)?(\\d[\\d,]*(?:\\.\\d+)?)\\s*(-)?\\s?(${UNIT_WORDS})?(?![a-z])`,
+    "gi",
+  );
+  const tokens: string[] = [];
+  for (const match of text.matchAll(re)) {
+    const isCurrency = Boolean(match[1]);
+    const value = match[2]!.replace(/,/g, "");
+    const unitRaw = (match[4] ?? "").toLowerCase();
+    const unit = isCurrency ? "currency" : unitRaw ? (UNIT_CANON[unitRaw] ?? unitRaw) : "";
+    tokens.push(`${isCurrency ? "$" : ""}${value}|${unit}`);
+  }
+  return tokens;
+}
+
+const CONTENT_STOPWORDS = new Set([
+  "the", "a", "an", "and", "or", "of", "to", "in", "for", "on", "with", "by", "at", "from", "as",
+  "across", "into", "over", "that", "this", "which", "while", "using", "via", "than", "then",
+  "was", "were", "is", "are", "be", "been", "being", "have", "has", "had", "it", "its", "their",
+  "our", "we", "i", "my", "me", "his", "her", "they", "them", "not", "no", "up", "out", "per",
+]);
+
+function contentWords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^a-z0-9%$.]+/)
+    .map((w) => w.replace(/^[.$]+|[.$]+$/g, ""))
+    .filter((w) => w.length > 1 && !CONTENT_STOPWORDS.has(w) && !/^\d/.test(w));
 }
 
 /**
- * Grounding guard: every number in a generated line must already exist in the
- * profile text it claims to come from. Anything else is dropped, not kept.
+ * Grounding guard. A generated line passes only when:
+ *  1. it carries at least one provenance id,
+ *  2. every number+unit token in it appears in a source quote, and
+ *  3. every content word either appears in a source quote or is a connective
+ *     that the tailor is allowed to add ("background", "targeting").
+ *
+ * The allowed-connective list is deliberately tiny so paraphrasing cannot smuggle
+ * new claims in. Any violation is reported rather than silently dropped.
  */
+const ALLOWED_CONNECTIVES = new Set([
+  "background", "targeting", "roles", "role", "senior", "engineering", "leader",
+]);
+
 export function assertGrounded(
   bullet: { text: string; provenanceIds: string[] },
   sourceQuotes: string[],
-): { ok: boolean; offending: string[] } {
-  const sourceNumbers = new Set(sourceQuotes.flatMap(numbersIn));
-  const offending = numbersIn(bullet.text).filter((n) => !sourceNumbers.has(n));
-  return { ok: offending.length === 0 && bullet.provenanceIds.length > 0, offending };
+): { ok: boolean; offending: string[]; unsupportedWords: string[] } {
+  const sourceNumberSet = new Set(sourceQuotes.flatMap(numbersIn));
+  const offending = numbersIn(bullet.text).filter((n) => !sourceNumberSet.has(n));
+
+  const sourceWordSet = new Set(sourceQuotes.flatMap(contentWords));
+  const unsupportedWords = [
+    ...new Set(
+      contentWords(bullet.text).filter(
+        (w) => !sourceWordSet.has(w) && !ALLOWED_CONNECTIVES.has(w) && !/^\d/.test(w),
+      ),
+    ),
+  ];
+
+  return {
+    ok: bullet.provenanceIds.length > 0 && offending.length === 0 && unsupportedWords.length === 0,
+    offending,
+    unsupportedWords,
+  };
 }
 
 function roleRelevance(role: Role, job: JobPostingSpec): number {
   const score = role.bullets.reduce((sum, b) => sum + scoreBulletRelevance(b.text, job).score, 0);
   const titleHit = scoreBulletRelevance(`${role.title} ${role.organization}`, job).score;
   return score + titleHit * 2;
+}
+
+const ROLE_NOUNS: Array<[RegExp, string]> = [
+  [/\bengineering manager\b/i, "engineering manager"],
+  [/\b(director)\b/i, "director"],
+  [/\bsoftware engineer\b/i, "software engineer"],
+  [/\bdata engineer\b/i, "data engineer"],
+  [/\b(platform|infrastructure|backend|frontend|full.?stack|security|machine learning|ml|devops|site reliability)\s+engineer\b/i, "$1 engineer"],
+  [/\bengineer\b/i, "engineer"],
+  [/\bengineering\b/i, "engineering"],
+  [/\b(analyst)\b/i, "analyst"],
+  [/\b(scientist)\b/i, "scientist"],
+  [/\b(designer)\b/i, "designer"],
+  [/\b(architect)\b/i, "architect"],
+  [/\b(product manager)\b/i, "product manager"],
+  [/\b(manager)\b/i, "manager"],
+  [/\b(director)\b/i, "director"],
+  [/\b(vp|vice president)\b/i, "vice president"],
+];
+
+/**
+ * Reduce a job title to a role noun that is safe to write in a summary. Anything
+ * that is not a recognised role word yields nothing, which is better than emitting
+ * a title that might carry compensation or other numbers.
+ */
+export function jobRoleNoun(job: JobPostingSpec): string {
+  const title = job.title ?? "";
+  if (!title || /not detected/i.test(title)) return "";
+  const cleaned = title
+    .replace(/\$\s?\d[\d,.]*\s*(?:[kKmM])?/g, " ")
+    .replace(/\d[\d,.]*\s*(?:%|k|m)?/gi, " ")
+    .replace(/\b(base|salary|equity|bonus|ote|plus|usd|per year|annually)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const seniority = /^(senior|sr\.?|staff|principal|lead|junior|jr\.?)/i.exec(cleaned)?.[0]?.toLowerCase() ?? "";
+  for (const [re, noun] of ROLE_NOUNS) {
+    if (re.test(cleaned)) {
+      const base = noun.includes("$1")
+        ? noun.replace("$1", (re.exec(cleaned)?.[1] ?? "").toLowerCase())
+        : noun;
+      return `${seniority} ${base}`.toLowerCase().replace(/\s+/g, " ").trim();
+    }
+  }
+  return "";
 }
 
 function summarize(
@@ -77,7 +243,6 @@ function summarize(
     .slice(0, 3)
     .map((r) => r.organization)
     .filter((o) => !/not detected/.test(o));
-  const jobTitle = job.title && !/not detected/.test(job.title) ? job.title.replace(/,\s*.*$/, "") : "";
 
   const sentences: string[] = [];
   sentences.push(headline.replace(/[.\s]+$/, "") + ".");
@@ -87,10 +252,9 @@ function summarize(
   if (topBullet) {
     sentences.push(topBullet.replace(/[.\s]+$/, "") + ".");
   }
-  if (jobTitle) {
-    const phrase = jobTitle.charAt(0).toLowerCase() + jobTitle.slice(1);
-    const prefixed = `${/^(senior|staff|principal|lead|junior)/i.test(phrase) ? "" : "senior "}${phrase}`;
-    sentences.push(`Targeting ${prefixed.charAt(0).toUpperCase() + prefixed.slice(1)} roles.`);
+  const jobRole = jobRoleNoun(job);
+  if (jobRole) {
+    sentences.push(`Targeting ${jobRole} roles.`);
   }
   const provenanceIds = [...new Set(profile.roles.slice(0, 3).flatMap((r) => r.provenanceIds))];
   return { text: sentences.join(" "), provenanceIds };
@@ -125,6 +289,8 @@ export function tailorResume(input: {
   const maxRelevance = Math.max(1, ...rankedRoles.map((r) => r.relevance));
 
   const ordered = options.layout === "chronological" ? [...profile.roles] : rankedRoles.map((r) => r.role);
+  // Skills-highlighted lays out the most job-relevant bullets first inside each role.
+  const byRelevanceWithinRole = options.layout === "skills_highlighted";
 
   const budget = BULLET_BUDGET[options.targetLength];
   const chosen: Array<{ role: Role; bullets: Array<{ text: string; provenanceIds: string[]; requirementIds: string[]; sourceBulletId: string }> }> = [];
@@ -135,17 +301,31 @@ export function tailorResume(input: {
     const scored = role.bullets
       .map((b) => ({ bullet: b, ...scoreBulletRelevance(b.text, job) }))
       .sort((a, b) => b.score - a.score);
+    // Chronological keeps the original order so dates read consistently; the
+    // skills-highlighted variant leads with the strongest matches for this role.
+    if (!byRelevanceWithinRole) {
+      scored.sort((a, b) => a.bullet.id.localeCompare(b.bullet.id, undefined, { numeric: true }));
+    }
     const keep = scored.slice(0, Math.min(scored.length, Math.max(2, Math.ceil(budget / Math.max(ordered.length, 1)))));
     const kept: Array<{ text: string; provenanceIds: string[]; requirementIds: string[]; sourceBulletId: string }> = [];
     for (const { bullet, requirementIds } of keep) {
       if (used >= budget) break;
-      const quotes = bullet.provenanceIds.map((id) => provById.get(id)?.quote ?? "").filter(Boolean);
+      const quotes = bullet.provenanceIds
+        .map((id) => provById.get(id)?.quote ?? "")
+        .filter(Boolean);
+      if (quotes.length === 0) {
+        // A bullet with provenance ids pointing at nothing cannot be verified.
+        dropped.push(`${bullet.text.slice(0, 70)} (provenance records missing)`);
+        continue;
+      }
       const text = tighten(bullet.text);
-      const guard = assertGrounded({ text, provenanceIds: bullet.provenanceIds }, quotes.length ? quotes : [bullet.text]);
+      const guard = assertGrounded({ text, provenanceIds: bullet.provenanceIds }, quotes);
       if (!guard.ok) {
-        dropped.push(
-          `${bullet.text.slice(0, 70)}${guard.offending.length ? ` (unsupported: ${guard.offending.join(", ")})` : " (no provenance)"}`,
-        );
+        const reasons = [
+          guard.offending.length ? `unsupported numbers: ${guard.offending.join(", ")}` : "",
+          guard.unsupportedWords.length ? `unsupported wording: ${guard.unsupportedWords.join(", ")}` : "",
+        ].filter(Boolean);
+        dropped.push(`${bullet.text.slice(0, 70)} (${reasons.join("; ") || "no provenance"})`);
         continue;
       }
       kept.push({ text, provenanceIds: bullet.provenanceIds, requirementIds, sourceBulletId: bullet.id });
@@ -172,6 +352,23 @@ export function tailorResume(input: {
 
   const topBullet = roles.flatMap((r) => r.bullets).find((b) => /\d/.test(b.text))?.text;
   const summary = summarize(profile, topBullet, job);
+
+  // The summary is generated text too, so it goes through the same guard. Its
+  // sources are the headline, the employer names, the reused bullet, and nothing else.
+  const summarySources = [
+    profile.identity.headline,
+    ...profile.roles.slice(0, 3).map((r) => r.organization),
+  ].filter(Boolean);
+  const summaryGuard = assertGrounded(summary, [summarySources.join(" "), ...(topBullet ? [topBullet] : [])]);
+  if (!summaryGuard.ok) {
+    const reasons = [
+      summaryGuard.offending.length ? `unsupported numbers: ${summaryGuard.offending.join(", ")}` : "",
+      summaryGuard.unsupportedWords.length ? `unsupported wording: ${summaryGuard.unsupportedWords.join(", ")}` : "",
+    ].filter(Boolean);
+    dropped.push(`summary (${reasons.join("; ") || "no provenance"})`);
+    summary.text = "";
+    summary.provenanceIds = [];
+  }
 
   // Skills: keep only skills present in the profile; cite the profile lines that used them.
   const skillProvenance: Record<string, string[]> = {};
@@ -215,6 +412,19 @@ export function tailorResume(input: {
   }
 
   const provenanceMap: ProvenanceMapEntry[] = [
+    ...(summary.text && summary.provenanceIds.length
+      ? [
+          {
+            lineId: "summary",
+            text: summary.text,
+            provenance: summary.provenanceIds
+              .map((id) => provById.get(id))
+              .filter((p): p is NonNullable<typeof p> => Boolean(p))
+              .map((p) => ({ id: p.id, sourceType: p.sourceType, sourceRef: p.sourceRef, quote: p.quote })),
+            requirementIds: [],
+          },
+        ]
+      : []),
     ...roles.flatMap((r) =>
       r.bullets.map((b) => ({
         lineId: b.id,

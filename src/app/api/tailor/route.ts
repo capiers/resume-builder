@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { tailorResume } from "@/lib/workers/resume-tailor";
-import { critiqueResume } from "@/lib/workers/resume-critic";
 import { layoutLint, renderMarkdown } from "@/lib/workers/renderer";
+import { verifyArtifact } from "@/lib/workers/artifact-check";
 import { loadWorkspace, saveWorkspace } from "@/lib/store/workspace";
 import { PipelineRecorder } from "@/lib/pipeline/state";
 
@@ -33,15 +33,16 @@ export async function POST(request: Request): Promise<Response> {
   const lint = recorder.record("format_renderer", "rendered markdown preview and linted layout", () =>
     layoutLint(renderMarkdown(result.resume), result.resume.targetLength),
   );
-  // Final quality pass on the tailored artifact so regressions surface immediately.
-  const check = recorder.record("resume_critic", "post-tailor grounding and ATS check", () =>
-    critiqueResume({ profile: state.profile!, job: state.job }),
+  // This is a grounding re-check of the generated artifact, not a re-scoring of the
+  // profile: it verifies that every emitted line traces to provenance and that the
+  // target resume still passes ATS structure checks.
+  const check = recorder.record("resume_critic", "verified grounding and ATS structure of the generated artifact", () =>
+    verifyArtifact(result.resume, result.provenanceMap),
   );
 
   state.resume = result.resume;
   state.provenanceMap = result.provenanceMap;
   state.dropped = result.dropped;
-  state.critique = check;
   state.runs = [...state.runs.slice(-19), recorder.toRun()];
   await saveWorkspace(workspaceId, state);
 
@@ -51,7 +52,7 @@ export async function POST(request: Request): Promise<Response> {
     provenanceMap: result.provenanceMap,
     dropped: result.dropped,
     lint,
-    critique: check,
+    verification: check,
     markdown: renderMarkdown(result.resume),
     run: recorder.toRun(),
   });

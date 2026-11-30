@@ -313,7 +313,8 @@ export function parseResume(input: ParseInput): ParsedResume {
   }
 
   // ---- skills ------------------------------------------------------------
-  const skillRaw = sectionText("skills").join(", ");
+  const skillLines = sectionText("skills");
+  const skillRaw = skillLines.join(", ");
   const skills = Array.from(
     new Set(
       skillRaw
@@ -322,6 +323,8 @@ export function parseResume(input: ParseInput): ParsedResume {
         .filter((s) => s.length > 1 && s.length < 40),
     ),
   );
+  // Each skills line is itself a provenance record, so a listed skill is never orphaned.
+  for (const line of skillLines) addProvenance(line, 0.9);
 
   // ---- education ---------------------------------------------------------
   const eduLines = sectionText("education");
@@ -334,11 +337,17 @@ export function parseResume(input: ParseInput): ParsedResume {
       const credential = line.trim();
       const institution = next && !/^(bachelor|master|phd|mba)/i.test(next) ? next.trim() : "";
       if (institution) i += 1;
-      if (credential) education.push({ credential, institution, raw: `${credential} ${institution}`.trim() });
+      if (credential) {
+        const raw = `${credential} ${institution}`.trim();
+        // Each education block gets its own provenance record so the builder can cite it.
+        addProvenance(raw, 0.9);
+        education.push({ credential, institution, raw });
+      }
     }
   }
 
   const certifications = sectionText("certifications").map((l) => stripBulletPrefix(l));
+  for (const cert of certifications) addProvenance(cert, 0.9);
   const projects = sectionText("projects").map((l) => {
     const text = stripBulletPrefix(l);
     const [name, ...rest] = text.split(/[:|-]/);

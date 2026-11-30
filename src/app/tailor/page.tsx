@@ -6,12 +6,18 @@ import { api, scoreTone } from "@/components/client";
 import type { CoverageMatrix, JobPostingSpec } from "@/lib/schemas/job";
 import type { ProvenanceMapEntry, TailoredResume } from "@/lib/schemas/tailored";
 
+interface VerificationFinding {
+  severity: "critical" | "high" | "medium";
+  finding: string;
+}
+
 interface TailorResponse {
   ok: boolean;
   resume: TailoredResume;
   provenanceMap: ProvenanceMapEntry[];
   dropped: string[];
   lint: { warnings: string[]; pageEstimate: number; lineCount: number };
+  verification: { ok: boolean; findings: VerificationFinding[]; checkedLines: number };
   markdown: string;
 }
 
@@ -48,6 +54,7 @@ export default function TailorPage() {
           provenanceMap: data.state.provenanceMap ?? [],
           dropped: data.state.dropped ?? [],
           lint: { warnings: [], pageEstimate: 0, lineCount: 0 },
+          verification: { ok: true, findings: [], checkedLines: 0 },
           markdown: "",
         });
       }
@@ -322,6 +329,25 @@ export default function TailorPage() {
                               r.bullets.map((b) => `- ${b.text}`).join("\n"),
                           )
                           .join("\n\n")}
+                  </div>
+                  <div
+                    className={`alert ${result.verification.ok ? "good" : "bad"}`}
+                    style={{ marginTop: 12 }}
+                  >
+                    <strong>
+                      {result.verification.ok
+                        ? `Verified: ${result.verification.checkedLines} line(s) trace to your own words`
+                        : "Verification failed"}
+                    </strong>
+                    {result.verification.findings.length > 0 && (
+                      <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                        {result.verification.findings.map((f) => (
+                          <li key={f.finding}>
+                            [{f.severity}] {f.finding}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                   {result.lint.warnings.length > 0 && (
                     <div className="alert warn" style={{ marginTop: 12 }}>

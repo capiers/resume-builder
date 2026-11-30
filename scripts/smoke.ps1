@@ -67,3 +67,6 @@ foreach ($fmt in @("md","txt","docx","pdf")) {
   $head = [System.IO.File]::ReadAllBytes($out)[0..4] -join ","
   Write-Output "EXPORT $fmt bytes=$len head=$head"
 }
+
+
+
