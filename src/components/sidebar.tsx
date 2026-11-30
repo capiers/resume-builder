@@ -2,40 +2,102 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+import { api } from "@/components/client";
+import { IconLock, IconShield } from "@/components/icons";
+import type { CandidateProfile } from "@/lib/schemas/profile";
+import type { JobPostingSpec } from "@/lib/schemas/job";
+import type { TailoredResume } from "@/lib/schemas/tailored";
 
-const LINKS = [
-  { href: "/import", index: "01", label: "Import resume" },
-  { href: "/profile", index: "02", label: "Master profile" },
-  { href: "/critique", index: "03", label: "Critique" },
-  { href: "/tailor", index: "04", label: "Target job" },
+interface WorkspaceSnapshot {
+  profile?: CandidateProfile;
+  job?: JobPostingSpec;
+  resume?: TailoredResume;
+  critique?: { id: string };
+}
+
+const STEPS = [
+  { href: "/import", label: "Import resume", doneWhen: "profile" as const },
+  { href: "/profile", label: "Master profile", doneWhen: null },
+  { href: "/critique", label: "Critique", doneWhen: "critique" as const },
+  { href: "/tailor", label: "Target job", doneWhen: "resume" as const },
 ];
 
 export function Sidebar() {
   const pathname = usePathname();
+  const [state, setState] = useState<WorkspaceSnapshot>({});
+
+  const load = useCallback(async () => {
+    try {
+      const data = await api<{ ok: boolean; state: WorkspaceSnapshot }>("/api/workspace");
+      setState(data.state ?? {});
+    } catch {
+      // The sidebar is decorative when the workspace cannot be read; pages report the error.
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load, pathname]);
+
   return (
     <aside className="sidebar">
-      <div className="brand">
-        <div className="brand-mark">R</div>
-        <div>
-          <div className="brand-name">Resume Intelligence</div>
-          <div className="brand-sub">Grounding-first</div>
-        </div>
-      </div>
-      <nav className="nav">
-        {LINKS.map((link) => (
-          <Link
-            key={link.href}
-            href={link.href}
-            className={pathname === link.href ? "active" : undefined}
-            aria-current={pathname === link.href ? "page" : undefined}
-          >
-            <span className="nav-index">{link.index}</span>
-            {link.label}
-          </Link>
-        ))}
+      <Link href="/import" className="brand">
+        <span className="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M6 3.5h8.5L19 8v12.5H6z"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinejoin="round"
+            />
+            <path d="M14 3.5V8h4.5" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" />
+            <path d="M9 13h7M9 16.5h4.5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+          </svg>
+        </span>
+        <span>
+          <span className="brand-name">Resume Intelligence</span>
+          <br />
+          <span className="brand-sub">Nothing invented</span>
+        </span>
+      </Link>
+
+      <nav className="nav" aria-label="Workspace steps">
+        <div className="nav-group-label">Your workspace</div>
+        {STEPS.map((step, index) => {
+          const active = pathname === step.href;
+          const done = Boolean(step.doneWhen && state[step.doneWhen]);
+          return (
+            <Link
+              key={step.href}
+              href={step.href}
+              className={[active ? "active" : "", done ? "done" : ""].filter(Boolean).join(" ") || undefined}
+              aria-current={active ? "page" : undefined}
+            >
+              <span className="nav-step" aria-hidden="true">
+                {done ? "\u2713" : index + 1}
+              </span>
+              {step.label}
+              {done && <span className="visually-hidden"> (completed)</span>}
+            </Link>
+          );
+        })}
       </nav>
-      <div className="side-foot">
-        Local-first. Nothing leaves this machine. Every generated line traces back to your resume or your answers.
+
+      <div className="side-card">
+        <div className="side-card-title">
+          <IconLock size={13} />
+          Private by default
+        </div>
+        <p>Your files and profile stay on this machine. Nothing is sent to a model service.</p>
+      </div>
+
+      <div className="side-card" style={{ marginTop: 0 }}>
+        <div className="side-card-title">
+          <IconShield size={13} />
+          Grounded output
+        </div>
+        <p>Every line is checked against your own words before it can appear in a resume.</p>
       </div>
     </aside>
   );

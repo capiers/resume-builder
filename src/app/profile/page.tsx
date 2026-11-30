@@ -3,14 +3,44 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/components/client";
-import type { CandidateProfile, InterviewAnswer, OpenQuestion } from "@/lib/schemas/profile";
+import {
+  IconAlert,
+  IconArrowRight,
+  IconCheckCircle,
+  IconGauge,
+  IconInfo,
+  IconUser,
+} from "@/components/icons";
+import { EmptyState, PageHeader } from "@/components/ui";
 import { rangeToLabel } from "@/lib/ingest/text";
+import type { CandidateProfile, InterviewAnswer, OpenQuestion } from "@/lib/schemas/profile";
 
 interface InterviewResponse {
   ok: boolean;
   profile: CandidateProfile;
   questions: OpenQuestion[];
 }
+
+/** Plain-language labels for the question categories. */
+const KIND_LABEL: Record<OpenQuestion["kind"], string> = {
+  missing_metric: "Add a number",
+  missing_dates: "Confirm dates",
+  missing_scope: "Describe the scope",
+  missing_ownership: "Clarify your role",
+  missing_skill_evidence: "Show where you used it",
+  contradiction: "Dates overlap",
+  missing_contact: "Add contact details",
+};
+
+const KIND_TONE: Record<OpenQuestion["kind"], string> = {
+  missing_metric: "accent",
+  missing_dates: "neutral",
+  missing_scope: "neutral",
+  missing_ownership: "neutral",
+  missing_skill_evidence: "neutral",
+  contradiction: "warn",
+  missing_contact: "neutral",
+};
 
 export default function ProfilePage() {
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
@@ -20,6 +50,7 @@ export default function ProfilePage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [reachable, setReachable] = useState(true);
 
   const load = useCallback(async () => {
     try {
@@ -27,7 +58,9 @@ export default function ProfilePage() {
       setProfile(data.profile);
       setQuestions(data.questions);
     } catch (err) {
-      setError((err as Error).message);
+      const message = (err as Error).message;
+      if (/no profile/i.test(message)) setReachable(false);
+      else setError(message);
     } finally {
       setLoading(false);
     }
@@ -54,7 +87,9 @@ export default function ProfilePage() {
       setProfile(data.profile);
       setQuestions(data.questions);
       setAnswers({});
-      setNotice(`${payload.length} answer(s) merged into profile v${data.profile.version}.`);
+      setNotice(
+        `Saved. ${payload.length} answer${payload.length === 1 ? "" : "s"} added to your profile (v${data.profile.version}).`,
+      );
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -62,78 +97,139 @@ export default function ProfilePage() {
     }
   }
 
-  if (loading) return <div className="empty">Loading profile…</div>;
-  if (!profile) {
+  if (loading) {
     return (
-      <div className="empty">
-        No profile yet. <Link href="/import">Import a resume</Link> to get started.
-      </div>
+      <>
+        <PageHeader step="Step 2 of 4" title="Master profile" description="Loading your profile…" />
+        <div className="grid grid-3">
+          {[0, 1, 2].map((i) => (
+            <div className="skeleton" key={i} style={{ height: 78 }} />
+          ))}
+        </div>
+      </>
     );
   }
 
-  const answered = Object.values(answers).filter((a) => a.trim()).length;
+  if (!reachable || !profile) {
+    return (
+      <>
+        <PageHeader
+          step="Step 2 of 4"
+          title="Master profile"
+          description="Your profile is built from the resume you import."
+        />
+        {error && <div className="alert bad mb-16">{error}</div>}
+        <EmptyState
+          icon={<IconUser size={18} />}
+          title="Nothing to show yet"
+          action={
+            <Link href="/import" className="button primary">
+              <IconArrowRight size={15} />
+              Import a resume first
+            </Link>
+          }
+        >
+          Start with Step 1. Once your resume is in, this page becomes your interview and your career
+          timeline.
+        </EmptyState>
+      </>
+    );
+  }
+
+  const answeredCount = Object.values(answers).filter((a) => a.trim()).length;
+  const bulletCount = profile.roles.reduce((n, r) => n + r.bullets.length, 0);
+  const withMetrics = profile.roles.reduce(
+    (n, r) => n + r.bullets.filter((b) => b.hasMetric).length,
+    0,
+  );
+  const metricPct = bulletCount ? Math.round((withMetrics / bulletCount) * 100) : 0;
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <div className="eyebrow">Step 02 - Enrichment</div>
-          <h1>{profile.identity.name || "Master profile"}</h1>
-          <p className="lede">
-            Profile v{profile.version}. Answers become confirmed facts with their own provenance; nothing is
-            inferred on your behalf.
-          </p>
-        </div>
-        <div className="row">
-          <Link className="button ghost" href="/critique">
-            Skip to critique
-          </Link>
-          <Link className="button" href="/tailor">
-            Target a job
-          </Link>
-        </div>
-      </header>
+      <PageHeader
+        step="Step 2 of 4"
+        title={profile.identity.name || "Your master profile"}
+        description={
+          <>
+            Version {profile.version}. Answers are saved as facts with their own source, so nothing is
+            inferred on your behalf. Skip any question you do not want to answer.
+          </>
+        }
+        actions={
+          <>
+            <Link href="/critique" className="button secondary">
+              <IconGauge size={15} />
+              Critique instead
+            </Link>
+            <Link href="/tailor" className="button primary">
+              Target a job
+              <IconArrowRight size={15} />
+            </Link>
+          </>
+        }
+      />
 
-      {error && <div className="alert bad" style={{ marginBottom: 16 }}>{error}</div>}
-      {notice && <div className="alert good" style={{ marginBottom: 16 }}>{notice}</div>}
+      {error && (
+        <div className="alert bad mb-16" role="alert">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="alert good mb-16" role="status">
+          <IconCheckCircle size={13} /> {notice}
+        </div>
+      )}
 
-      <div className="grid grid-3" style={{ marginBottom: 18 }}>
-        <div className="card card-pad stat">
+      <div className="grid grid-3 mb-16">
+        <div className="stat-card">
           <span className="stat-value">{profile.roles.length}</span>
-          <span className="stat-label">Roles</span>
+          <span className="stat-label">Roles on your resume</span>
         </div>
-        <div className="card card-pad stat">
-          <span className="stat-value">{profile.roles.reduce((n, r) => n + r.bullets.length, 0)}</span>
-          <span className="stat-label">Claim lines</span>
+        <div className="stat-card">
+          <span className="stat-value">
+            {metricPct}
+            <span style={{ fontSize: 15, fontWeight: 500, color: "var(--ink-3)" }}>%</span>
+          </span>
+          <span className="stat-label">Lines with a measurable result</span>
         </div>
-        <div className="card card-pad stat">
-          <span className="stat-value">{profile.provenance.length}</span>
-          <span className="stat-label">Provenance records</span>
+        <div className="stat-card">
+          <span className="stat-value">{questions.length}</span>
+          <span className="stat-label">Questions left this round</span>
         </div>
       </div>
 
-      <div className="grid grid-2">
+      <div className="split">
         <section className="card">
           <div className="card-head">
-            <span className="card-title">Adaptive interview</span>
-            <span className="badge accent">Batch of {questions.length}</span>
+            <span className="card-title">
+              <IconUser size={15} />
+              Make your resume compelling
+            </span>
+            {questions.length > 0 && <span className="badge accent">{questions.length} to answer</span>}
           </div>
           <div className="card-body">
             {questions.length === 0 ? (
               <div className="alert good">
-                No high-value gaps detected. Your profile is ready to tailor - add achievements over time on this
-                page as they happen.
+                <strong style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <IconCheckCircle size={14} />
+                  You have answered everything we can find.
+                </strong>
+                <p style={{ marginTop: 5 }}>
+                  Your profile is ready to critique or tailor. Come back here any time you have a new
+                  achievement to add.
+                </p>
               </div>
             ) : (
               <>
-                <p className="hint" style={{ marginBottom: 14 }}>
-                  Questions are ranked by information gain: metrics first, then scope, then contradictions.
+                <p className="hint" style={{ marginBottom: 14, display: "flex", gap: 6 }}>
+                  <IconInfo size={13} style={{ flex: "none", marginTop: 2 }} />
+                  These are the highest-impact gaps, ranked. A number you give here becomes a citable fact
+                  in every future resume.
                 </p>
                 {questions.map((q) => (
                   <div className="question" key={q.id}>
                     <div className="row" style={{ gap: 6 }}>
-                      <span className="badge neutral">{q.kind.replaceAll("_", " ")}</span>
-                      <span className="badge accent">gain {q.gain.toFixed(2)}</span>
+                      <span className={`badge ${KIND_TONE[q.kind]}`}>{KIND_LABEL[q.kind]}</span>
                     </div>
                     <p className="question-text">{q.question}</p>
                     <textarea
@@ -141,15 +237,21 @@ export default function ProfilePage() {
                       aria-label={q.question}
                       value={answers[q.id] ?? ""}
                       onChange={(event) => setAnswers((prev) => ({ ...prev, [q.id]: event.target.value }))}
-                      placeholder="Answer in your own words. Numbers you give here become citable facts."
+                      placeholder="Answer in your own words. Include a number if you can."
                     />
                   </div>
                 ))}
-                <div className="row row-end" style={{ marginTop: 16 }}>
-                  <span className="hint">{answered} answered</span>
-                  <button className="button" onClick={submitAnswers} disabled={saving || answered === 0}>
-                    {saving && <span className="spin" />}
-                    {saving ? "Merging" : `Merge ${answered || ""} answer${answered === 1 ? "" : "s"}`}
+                <div className="row row-end mt-16">
+                  <span className="hint">
+                    {answeredCount} of {questions.length} answered
+                  </span>
+                  <button
+                    className="button primary"
+                    onClick={submitAnswers}
+                    disabled={saving || answeredCount === 0}
+                  >
+                    {saving ? <span className="spin" /> : <IconCheckCircle size={15} />}
+                    {saving ? "Saving" : "Save answers"}
                   </button>
                 </div>
               </>
@@ -159,8 +261,8 @@ export default function ProfilePage() {
 
         <section className="card">
           <div className="card-head">
-            <span className="card-title">Career timeline</span>
-            <span className="badge neutral">Provenanced</span>
+            <span className="card-title">Your career timeline</span>
+            <span className="badge neutral">{profile.roles.length} roles</span>
           </div>
           <div className="card-body">
             <div className="timeline">
@@ -169,51 +271,93 @@ export default function ProfilePage() {
                   <div className="role-head">
                     <div>
                       <div className="role-title">{role.title}</div>
-                      <div className="small muted">{role.organization}</div>
+                      <div className="role-org">{role.organization}</div>
                     </div>
                     <div className="role-meta">
-                      {role.dates ? rangeToLabel(role.dates.start, role.dates.end) : "undated"}
+                      {role.dates ? rangeToLabel(role.dates.start, role.dates.end) : "Dates missing"}
                     </div>
                   </div>
                   <ul className="bullets">
                     {role.bullets.map((bullet) => (
                       <li key={bullet.id}>
                         {bullet.text}
-                        {bullet.vague && <span className="badge warn" style={{ marginLeft: 8 }}>vague</span>}
-                        {!bullet.hasMetric && <span className="badge neutral" style={{ marginLeft: 6 }}>no metric</span>}
+                        {bullet.vague && (
+                          <span className="badge warn" style={{ marginLeft: 8 }}>
+                            <IconAlert size={11} />
+                            vague
+                          </span>
+                        )}
+                        {!bullet.hasMetric && !bullet.vague && (
+                          <span className="badge neutral" style={{ marginLeft: 8 }}>
+                            no number
+                          </span>
+                        )}
                       </li>
                     ))}
                   </ul>
                 </article>
               ))}
             </div>
+
             {profile.skills.length > 0 && (
               <>
-                <div className="divider" />
+                <hr className="divider" />
                 <div className="section-label">Skills</div>
                 <div className="row" style={{ gap: 6 }}>
                   {profile.skills.map((skill) => (
                     <span className={`chip ${skill.confirmed ? "supported" : ""}`} key={skill.id}>
+                      {skill.confirmed && <IconCheckCircle size={11} />}
                       {skill.name}
                     </span>
                   ))}
                 </div>
+                <p className="hint" style={{ marginTop: 8 }}>
+                  A check mark means you confirmed this skill yourself.
+                </p>
               </>
             )}
+
             {profile.education.length > 0 && (
               <>
-                <div className="divider" />
+                <hr className="divider" />
                 <div className="section-label">Education</div>
                 {profile.education.map((edu) => (
-                  <p className="small" key={edu.id}>
+                  <p className="small" key={edu.id} style={{ marginBottom: 3 }}>
                     {edu.credential}
                     {edu.institution ? `, ${edu.institution}` : ""}
                   </p>
                 ))}
               </>
             )}
+
+            {profile.certifications.length > 0 && (
+              <>
+                <hr className="divider" />
+                <div className="section-label">Certifications</div>
+                {profile.certifications.map((cert) => (
+                  <p className="small" key={cert.id} style={{ marginBottom: 3 }}>
+                    {cert.name}
+                  </p>
+                ))}
+              </>
+            )}
           </div>
         </section>
+      </div>
+
+      <div className="card row-between row" style={{ padding: "16px 20px", marginTop: 16, gap: 16 }}>
+        <div>
+          <div className="section-label" style={{ marginBottom: 2 }}>
+            Next: step 3 of 4
+          </div>
+          <div style={{ fontSize: 13.5, color: "var(--ink-2)" }}>
+            Run the critique to see your resume the way a recruiter reads it.
+          </div>
+        </div>
+        <Link href="/critique" className="button primary">
+          Critique my resume
+          <IconArrowRight size={15} />
+        </Link>
       </div>
     </>
   );

@@ -1,8 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
-import { api, scoreTone } from "@/components/client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "@/components/client";
+import {
+  IconAlert,
+  IconArrowRight,
+  IconCheck,
+  IconCheckCircle,
+  IconDownload,
+  IconInfo,
+  IconLink,
+  IconSearch,
+  IconShield,
+  IconTarget,
+} from "@/components/icons";
+import { ResumeDocument } from "@/components/resume-document";
+import { EmptyState, PageHeader } from "@/components/ui";
 import type { CoverageMatrix, JobPostingSpec } from "@/lib/schemas/job";
 import type { ProvenanceMapEntry, TailoredResume } from "@/lib/schemas/tailored";
 
@@ -17,11 +31,24 @@ interface TailorResponse {
   provenanceMap: ProvenanceMapEntry[];
   dropped: string[];
   lint: { warnings: string[]; pageEstimate: number; lineCount: number };
-  verification: { ok: boolean; findings: VerificationFinding[]; checkedLines: number };
+  /** Absent when the result was restored from a saved workspace rather than just built. */
+  verification?: { ok: boolean; findings: VerificationFinding[]; checkedLines: number };
   markdown: string;
 }
 
 type Tab = "preview" | "coverage" | "provenance" | "gaps";
+
+const STATUS_LABEL: Record<string, string> = {
+  strong: "Strong match",
+  partial: "Partial",
+  missing: "No evidence",
+};
+
+const LENGTH_LABEL: Record<string, string> = {
+  one_page: "One page",
+  two_page: "Two pages",
+  full_cv: "Full CV",
+};
 
 export default function TailorPage() {
   const [url, setUrl] = useState("");
@@ -30,7 +57,7 @@ export default function TailorPage() {
   const [coverage, setCoverage] = useState<CoverageMatrix | null>(null);
   const [jobBusy, setJobBusy] = useState(false);
   const [jobError, setJobError] = useState<string | null>(null);
-  const [jobHint, setJobHint] = useState<string | null>(null);
+  const [pasteMode, setPasteMode] = useState(false);
 
   const [targetLength, setTargetLength] = useState<"one_page" | "two_page" | "full_cv">("one_page");
   const [layout, setLayout] = useState<"chronological" | "skills_highlighted">("chronological");
@@ -39,22 +66,32 @@ export default function TailorPage() {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("preview");
   const [loaded, setLoaded] = useState(false);
+  const [hasProfile, setHasProfile] = useState(true);
+  const previewRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     try {
       const data = await api<{
         ok: boolean;
-        state: { job?: JobPostingSpec; resume?: TailoredResume; provenanceMap?: ProvenanceMapEntry[]; dropped?: string[] };
+        state: {
+          job?: JobPostingSpec;
+          resume?: TailoredResume;
+          provenanceMap?: ProvenanceMapEntry[];
+          dropped?: string[];
+          profile?: unknown;
+        };
       }>("/api/workspace");
+      setHasProfile(Boolean(data.state.profile));
       if (data.state.job) setJob(data.state.job);
       if (data.state.resume) {
+        // Restored from disk: we know the provenance map exists, but the artifact
+        // check ran in a previous session, so it is not re-claimed here.
         setResult({
           ok: true,
           resume: data.state.resume,
           provenanceMap: data.state.provenanceMap ?? [],
           dropped: data.state.dropped ?? [],
           lint: { warnings: [], pageEstimate: 0, lineCount: 0 },
-          verification: { ok: true, findings: [], checkedLines: 0 },
           markdown: "",
         });
       }
@@ -72,20 +109,22 @@ export default function TailorPage() {
   async function analyzeJob() {
     setJobBusy(true);
     setJobError(null);
-    setJobHint(null);
     try {
-      const data = await api<{ ok: boolean; job: JobPostingSpec; coverage?: CoverageMatrix }>("/api/job", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ url: url.trim() || undefined, text: text.trim() || undefined }),
-      });
+      const data = await api<{ ok: boolean; job: JobPostingSpec; coverage?: CoverageMatrix }>(
+        "/api/job",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ url: url.trim() || undefined, text: text.trim() || undefined }),
+        },
+      );
       setJob(data.job);
       setCoverage(data.coverage ?? null);
       setResult(null);
     } catch (err) {
       const message = (err as Error).message;
       setJobError(message);
-      if (/paste/i.test(message)) setJobHint("Paste the description in the box and analyze it directly.");
+      if (/paste/i.test(message)) setPasteMode(true);
     } finally {
       setJobBusy(false);
     }
@@ -103,6 +142,7 @@ export default function TailorPage() {
       setResult(data);
       setCoverage(data.resume.coverage);
       setTab("preview");
+      requestAnimationFrame(() => previewRef.current?.scrollIntoView({ block: "start" }));
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -112,90 +152,155 @@ export default function TailorPage() {
 
   const canAnalyze = url.trim().length > 8 || text.trim().length > 80;
 
+  if (loaded && !hasProfile) {
+    return (
+      <>
+        <PageHeader
+          step="Step 4 of 4"
+          title="Tailor to a role"
+          description="Match a job posting against evidence you actually have, then generate a grounded variant."
+        />
+        <EmptyState
+          icon={<IconTarget size={18} />}
+          title="You need a profile first"
+          action={
+            <Link href="/import" className="button primary">
+              <IconArrowRight size={15} />
+              Import your resume
+            </Link>
+          }
+        >
+          Tailoring pulls from your master profile, which is built in Step 1. It takes about a minute.
+        </EmptyState>
+      </>
+    );
+  }
+
+  const coverageSummary = coverage ?? result?.resume.coverage ?? null;
+  const fitTone = (value: number) =>
+    value >= 70 ? "var(--good)" : value >= 45 ? "var(--warn)" : "var(--bad)";
+
   return (
     <>
-      <header className="page-head">
-        <div>
-          <div className="eyebrow">Step 04 - Alignment</div>
-          <h1>Tailor to a target role</h1>
-          <p className="lede">
-            Fetch a posting or paste it, map requirements to evidence you actually have, then generate a variant where
-            every bullet traces back to the master profile.
-          </p>
-        </div>
-      </header>
+      <PageHeader
+        step="Step 4 of 4"
+        title="Tailor to a role"
+        description="Paste a job posting. We map each requirement to evidence you actually have, then build a variant where every line traces back to your profile."
+      />
 
-      <section className="card" style={{ marginBottom: 18 }}>
+      <section className="card mb-16">
         <div className="card-head">
-          <span className="card-title">Target posting</span>
+          <span className="card-title">
+            <IconLink size={15} />
+            The job posting
+          </span>
           {job && (
             <span className="row" style={{ gap: 6 }}>
-              <span className="badge accent">{job.seniority}</span>
-              <span className="badge neutral">{job.workModel}</span>
+              <span className="badge accent">{job.seniority === "unknown" ? "Level not stated" : job.seniority}</span>
+              <span className="badge neutral">{job.workModel === "unknown" ? "Location unclear" : job.workModel}</span>
             </span>
           )}
         </div>
         <div className="card-body stack">
-          <div className="grid grid-2">
-            <div>
+          <div>
+            <div className="label-row">
               <label className="label" htmlFor="url">
                 Job URL
               </label>
-              <input
-                id="url"
-                type="url"
-                placeholder="https://company.com/careers/job/123"
-                value={url}
-                onChange={(event) => setUrl(event.target.value)}
-              />
-              <p className="hint" style={{ marginTop: 6 }}>
-                Static pages fetch cleanly. JavaScript-heavy or gated pages need the text pasted instead.
-              </p>
+              <button
+                type="button"
+                className="button ghost small"
+                onClick={() => setPasteMode((v) => !v)}
+              >
+                {pasteMode ? "Use a URL instead" : "Paste the description instead"}
+              </button>
             </div>
-            <div>
-              <label className="label" htmlFor="jd">
-                Or paste the job description
-              </label>
-              <textarea
-                id="jd"
-                rows={5}
-                placeholder="Paste the full posting text, including requirements sections."
-                value={text}
-                onChange={(event) => setText(event.target.value)}
-              />
-            </div>
+            {!pasteMode ? (
+              <>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input
+                    id="url"
+                    type="url"
+                    placeholder="https://company.com/careers/job/123"
+                    value={url}
+                    onChange={(event) => setUrl(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && canAnalyze) void analyzeJob();
+                    }}
+                  />
+                  <button className="button primary" onClick={analyzeJob} disabled={jobBusy || !canAnalyze}>
+                    {jobBusy ? <span className="spin" /> : <IconSearch size={15} />}
+                    {jobBusy ? "Reading" : "Analyze"}
+                  </button>
+                </div>
+                <p className="hint" style={{ marginTop: 7 }}>
+                  Static career pages fetch cleanly. If the site is gated or JavaScript-heavy, switch to
+                  pasting the text.
+                </p>
+              </>
+            ) : (
+              <>
+                <textarea
+                  id="url"
+                  rows={7}
+                  placeholder={"Paste the full posting here, including the requirements section."}
+                  value={text}
+                  onChange={(event) => setText(event.target.value)}
+                />
+                <div className="row row-end" style={{ marginTop: 10 }}>
+                  <button className="button primary" onClick={analyzeJob} disabled={jobBusy || !canAnalyze}>
+                    {jobBusy ? <span className="spin" /> : <IconSearch size={15} />}
+                    {jobBusy ? "Reading" : "Analyze posting"}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
+
           {jobError && (
-            <div className="alert bad">
-              {jobError}
-              {jobHint && <p style={{ marginTop: 6 }}>{jobHint}</p>}
+            <div className="alert bad" role="alert">
+              <strong>We could not read that posting.</strong> {jobError}
             </div>
           )}
-          <div className="row row-end">
-            <button className="button" onClick={analyzeJob} disabled={jobBusy || !canAnalyze}>
-              {jobBusy && <span className="spin" />}
-              {jobBusy ? "Analyzing" : "Analyze posting"}
-            </button>
-          </div>
 
           {job && (
             <>
-              <div className="divider" />
-              <dl className="kv">
-                <dt>Role</dt>
-                <dd>{job.title}</dd>
-                <dt>Company</dt>
-                <dd>{job.company || "Not stated"}</dd>
-                <dt>Must-haves</dt>
-                <dd>{job.mustHaves.length}</dd>
-                <dt>Nice-to-haves</dt>
-                <dd>{job.niceToHaves.length}</dd>
-                <dt>Signals</dt>
-                <dd>{job.implicitSignals.join("; ") || "None detected"}</dd>
-              </dl>
+              <hr className="divider" />
+              <div className="grid grid-3">
+                <div className="stat">
+                  <span className="stat-value" style={{ fontSize: 17 }}>
+                    {job.title}
+                  </span>
+                  <span className="stat-label">Role</span>
+                </div>
+                <div className="stat">
+                  <span className="stat-value" style={{ fontSize: 17 }}>
+                    {job.company || "Not stated"}
+                  </span>
+                  <span className="stat-label">Company</span>
+                </div>
+                <div className="stat">
+                  <span className="stat-value" style={{ fontSize: 17 }}>
+                    {job.mustHaves.length} + {job.niceToHaves.length}
+                  </span>
+                  <span className="stat-label">Requirements</span>
+                </div>
+              </div>
+              {job.implicitSignals.length > 0 && (
+                <div>
+                  <div className="section-label">Signals in the posting</div>
+                  <div className="row" style={{ gap: 6 }}>
+                    {job.implicitSignals.map((signal) => (
+                      <span className="chip" key={signal}>
+                        {signal}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
               {job.diagnostics.length > 0 && (
                 <div className="alert warn">
-                  <ul style={{ margin: 0, paddingLeft: 18 }}>
+                  <ul>
                     {job.diagnostics.map((d) => (
                       <li key={d}>{d}</li>
                     ))}
@@ -207,165 +312,288 @@ export default function TailorPage() {
         </div>
       </section>
 
-      {coverage && (
-        <section className="card" style={{ marginBottom: 18 }}>
+      {coverageSummary && (
+        <section className="card mb-16">
           <div className="card-head">
-            <span className="card-title">Requirement coverage</span>
+            <span className="card-title">How well you match</span>
             <span className="row" style={{ gap: 8 }}>
-              <span className="badge accent">Fit {coverage.fitScore}/100</span>
+              <span
+                className="badge"
+                style={{
+                  background: "var(--surface-3)",
+                  borderColor: "var(--line)",
+                  color: fitTone(coverageSummary.fitScore),
+                }}
+              >
+                Fit {coverageSummary.fitScore}/100
+              </span>
               <span className="badge neutral">
-                Must-have {Math.round(coverage.mustHaveCoverage * 100)}%
+                Must-haves {Math.round(coverageSummary.mustHaveCoverage * 100)}%
               </span>
             </span>
           </div>
           <div className="card-body">
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-              <thead>
-                <tr style={{ textAlign: "left", color: "var(--ink-3)" }}>
-                  <th style={{ padding: "4px 8px 8px 0", fontWeight: 600 }}>Requirement</th>
-                  <th style={{ padding: "4px 8px 8px", fontWeight: 600 }}>Priority</th>
-                  <th style={{ padding: "4px 8px 8px", fontWeight: 600 }}>Evidence</th>
-                </tr>
-              </thead>
-              <tbody>
-                {coverage.entries.map((entry) => (
-                  <tr key={entry.requirementId} style={{ borderTop: "1px solid var(--line)" }}>
-                    <td style={{ padding: "8px 8px 8px 0", verticalAlign: "top" }}>{entry.requirement}</td>
-                    <td style={{ padding: 8, verticalAlign: "top" }} className="small muted">
-                      {entry.priority.replace("_", " ")}
-                    </td>
-                    <td style={{ padding: 8, verticalAlign: "top" }}>
-                      <span className={`chip ${entry.status}`}>{entry.status}</span>
-                      {entry.status === "missing" && (
-                        <p className="hint" style={{ marginTop: 4 }}>{entry.missingEvidencePrompt}</p>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="grid grid-3 mb-16">
+              {(["strong", "partial", "missing"] as const).map((status) => {
+                const count = coverageSummary.entries.filter((e) => e.status === status).length;
+                return (
+                  <div className="stat-card" key={status}>
+                    <span className="stat-value">{count}</span>
+                    <span className="stat-label">{STATUS_LABEL[status]}</span>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="stack-tight">
+              {coverageSummary.entries.map((entry) => (
+                <div
+                  key={entry.requirementId}
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "minmax(0, 1fr) auto",
+                    gap: 12,
+                    alignItems: "start",
+                    padding: "9px 0",
+                    borderTop: "1px solid var(--line)",
+                  }}
+                >
+                  <div>
+                    <p className="small" style={{ color: "var(--ink)" }}>
+                      {entry.requirement}
+                    </p>
+                    {entry.status !== "strong" && entry.missingEvidencePrompt && (
+                      <p className="hint" style={{ marginTop: 3 }}>
+                        {entry.missingEvidencePrompt}
+                      </p>
+                    )}
+                  </div>
+                  <span className={`chip ${entry.status}`}>{STATUS_LABEL[entry.status]}</span>
+                </div>
+              ))}
+            </div>
           </div>
         </section>
       )}
 
-      <section className="card">
+      <section className="card" ref={previewRef}>
         <div className="card-head">
-          <span className="card-title">Generate variant</span>
+          <span className="card-title">
+            <IconTarget size={15} />
+            Your tailored resume
+          </span>
           <div className="row" style={{ gap: 8 }}>
             <select
-              aria-label="Target length"
+              aria-label="Resume length"
               value={targetLength}
               onChange={(event) => setTargetLength(event.target.value as typeof targetLength)}
-              style={{ width: 150 }}
+              style={{ width: 128 }}
             >
-              <option value="one_page">One page</option>
-              <option value="two_page">Two pages</option>
-              <option value="full_cv">Full CV</option>
+              {Object.entries(LENGTH_LABEL).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
             </select>
             <select
-              aria-label="Layout"
+              aria-label="Resume layout"
               value={layout}
               onChange={(event) => setLayout(event.target.value as typeof layout)}
-              style={{ width: 190 }}
+              style={{ width: 160 }}
             >
               <option value="chronological">Chronological</option>
-              <option value="skills_highlighted">Skills highlighted</option>
+              <option value="skills_highlighted">Skills first</option>
             </select>
-            <button className="button" onClick={tailor} disabled={busy || !job}>
-              {busy && <span className="spin" />}
-              {busy ? "Tailoring" : "Tailor resume"}
+            <button className="button primary" onClick={tailor} disabled={busy || !job}>
+              {busy ? <span className="spin" /> : <IconCheck size={15} />}
+              {busy ? "Building" : result ? "Rebuild" : "Build resume"}
             </button>
           </div>
         </div>
         <div className="card-body">
-          {error && <div className="alert bad" style={{ marginBottom: 14 }}>{error}</div>}
-          {loaded && !job && <div className="empty">Analyze a posting to enable tailoring.</div>}
-          {!job && !loaded && <div className="empty">Loading…</div>}
-          {job && !result && <div className="empty">Ready. Generate the tailored variant.</div>}
+          {error && (
+            <div className="alert bad mb-16" role="alert">
+              {error}
+            </div>
+          )}
+
+          {loaded && !job && !result && (
+            <EmptyState icon={<IconSearch size={18} />} title="Analyze a posting to begin">
+              Add a job URL above, or paste the description. Then build a resume that speaks to that role
+              using only evidence you have.
+            </EmptyState>
+          )}
+
+          {job && !result && !busy && (
+            <EmptyState icon={<IconTarget size={18} />} title="Ready to build">
+              Press <strong>Build resume</strong>. You will see a preview, the requirement coverage, and a
+              line-by-line audit of where every claim came from.
+            </EmptyState>
+          )}
+
+          {busy && !result && (
+            <div className="stack">
+              <div className="skeleton" style={{ height: 380 }} />
+            </div>
+          )}
 
           {result && (
             <>
-              <div className="row" style={{ gap: 6, marginBottom: 16 }}>
+              <div
+                className="tabs"
+                role="tablist"
+                aria-label="Tailored resume views"
+                onKeyDown={(event) => {
+                  // Roving focus: arrows and Home/End move between tabs.
+                  const order: Tab[] = ["preview", "coverage", "provenance", "gaps"];
+                  const index = order.indexOf(tab);
+                  const next =
+                    event.key === "ArrowRight"
+                      ? order[(index + 1) % order.length]
+                      : event.key === "ArrowLeft"
+                        ? order[(index - 1 + order.length) % order.length]
+                        : event.key === "Home"
+                          ? order[0]
+                          : event.key === "End"
+                            ? order[order.length - 1]
+                            : undefined;
+                  if (!next) return;
+                  event.preventDefault();
+                  setTab(next);
+                  document.getElementById(`tab-${next}`)?.focus();
+                }}
+              >
                 {(
                   [
-                    ["preview", "Preview"],
-                    ["coverage", "Coverage"],
-                    ["provenance", "Provenance"],
-                    ["gaps", `Gaps (${result.resume.gaps.length})`],
-                  ] as Array<[Tab, string]>
-                ).map(([key, label]) => (
+                    ["preview", "Preview", null],
+                    ["coverage", "Coverage", result.resume.coverage.entries.length],
+                    ["provenance", "Where it came from", result.provenanceMap.length],
+                    ["gaps", "Gaps", result.resume.gaps.length],
+                  ] as Array<[Tab, string, number | null]>
+                ).map(([key, label, count]) => (
                   <button
                     key={key}
-                    className={`button small ${tab === key ? "" : "ghost"}`}
+                    id={`tab-${key}`}
+                    role="tab"
+                    type="button"
+                    aria-selected={tab === key}
+                    aria-controls="tailor-panel"
+                    tabIndex={tab === key ? 0 : -1}
+                    className={`tab ${tab === key ? "active" : ""}`}
                     onClick={() => setTab(key)}
                   >
                     {label}
+                    {count !== null && count > 0 && <span className="tab-count">{count}</span>}
                   </button>
                 ))}
-                <span style={{ flex: 1 }} />
-                <a className="button small ghost" href="/api/export?format=md">
-                  MD
-                </a>
-                <a className="button small ghost" href="/api/export?format=txt">
-                  TXT
-                </a>
-                <a className="button small ghost" href="/api/export?format=docx">
-                  DOCX
-                </a>
-                <a className="button small ghost" href="/api/export?format=pdf">
-                  PDF
-                </a>
               </div>
 
+              <div
+                id="tailor-panel"
+                role="tabpanel"
+                aria-labelledby={`tab-${tab}`}
+                tabIndex={0}
+                style={{ outlineOffset: 4 }}
+              >
               {tab === "preview" && (
                 <>
-                  <div className="resume-preview">
-                    {result.markdown ||
-                      `${result.resume.identity.name}\n${result.resume.identity.headline}\n\n${result.resume.summary.text}\n\n` +
-                        result.resume.roles
-                          .map(
-                            (r) =>
-                              `${r.title} - ${r.organization}${r.dates ? ` (${r.dates})` : ""}\n` +
-                              r.bullets.map((b) => `- ${b.text}`).join("\n"),
-                          )
-                          .join("\n\n")}
+                  <div className="row row-between mb-16" style={{ gap: 10 }}>
+                    <div className="row" style={{ gap: 6 }}>
+                      {result.verification ? (
+                        <span className={`badge ${result.verification.ok ? "good" : "bad"}`}>
+                          {result.verification.ok ? <IconShield size={12} /> : <IconAlert size={12} />}
+                          {result.verification.ok
+                            ? `Verified \u00b7 ${result.verification.checkedLines} lines traced`
+                            : "Verification needs attention"}
+                        </span>
+                      ) : (
+                        <span className="badge neutral" title="Verification ran when this resume was built.">
+                          <IconShield size={12} />
+                          Built from your profile
+                        </span>
+                      )}
+                      <span className="badge neutral">{LENGTH_LABEL[result.resume.targetLength]}</span>
+                      {result.lint.pageEstimate > 0 && (
+                        <span className="badge neutral">
+                          ~{result.lint.pageEstimate} page{result.lint.pageEstimate === 1 ? "" : "s"}
+                        </span>
+                      )}
+                    </div>
+                    <div className="row" style={{ gap: 6 }}>
+                      <span className="hint" style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                        <IconDownload size={12} />
+                        Download
+                      </span>
+                      {(
+                        [
+                          ["pdf", "PDF"],
+                          ["docx", "DOCX"],
+                          ["txt", "TXT"],
+                          ["md", "MD"],
+                        ] as const
+                      ).map(([format, label]) => (
+                        <a
+                          key={format}
+                          className={`button small ${format === "pdf" ? "primary" : "secondary"}`}
+                          href={`/api/export?format=${format}`}
+                        >
+                          {label}
+                        </a>
+                      ))}
+                    </div>
                   </div>
-                  <div
-                    className={`alert ${result.verification.ok ? "good" : "bad"}`}
-                    style={{ marginTop: 12 }}
-                  >
-                    <strong>
-                      {result.verification.ok
-                        ? `Verified: ${result.verification.checkedLines} line(s) trace to your own words`
-                        : "Verification failed"}
-                    </strong>
-                    {result.verification.findings.length > 0 && (
-                      <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+
+                  <ResumeDocument resume={result.resume} />
+
+                  {result.verification && result.verification.findings.length > 0 && (
+                    <div className="alert bad mt-16">
+                      <strong>Needs attention</strong>
+                      <ul>
                         {result.verification.findings.map((f) => (
                           <li key={f.finding}>
                             [{f.severity}] {f.finding}
                           </li>
                         ))}
                       </ul>
-                    )}
-                  </div>
+                    </div>
+                  )}
+
                   {result.lint.warnings.length > 0 && (
-                    <div className="alert warn" style={{ marginTop: 12 }}>
-                      <strong>Layout lint</strong>
-                      <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                    <div className="alert warn mt-16">
+                      <strong>Layout notes</strong>
+                      <ul>
                         {result.lint.warnings.map((w) => (
                           <li key={w}>{w}</li>
                         ))}
                       </ul>
                     </div>
                   )}
+
                   {result.resume.notes.length > 0 && (
-                    <div className="alert warn" style={{ marginTop: 12 }}>
-                      <ul style={{ margin: 0, paddingLeft: 18 }}>
+                    <div className="alert info mt-16">
+                      <strong>What changed</strong>
+                      <ul>
                         {result.resume.notes.map((n) => (
                           <li key={n}>{n}</li>
                         ))}
                       </ul>
+                    </div>
+                  )}
+
+                  {result.resume.gaps.length > 0 && (
+                    <div className="alert warn mt-16">
+                      <strong>
+                        {`${result.resume.gaps.length} requirement${result.resume.gaps.length === 1 ? "" : "s"} left out`}
+                      </strong>
+                      <p style={{ marginTop: 4 }}>
+                        We did not pad these with claims you cannot support.{" "}
+                        <button
+                          className="button ghost small"
+                          onClick={() => setTab("gaps")}
+                          style={{ padding: "1px 4px" }}
+                        >
+                          See the gaps
+                        </button>
+                      </p>
                     </div>
                   )}
                 </>
@@ -373,33 +601,23 @@ export default function TailorPage() {
 
               {tab === "coverage" && (
                 <div>
-                  <div className="row" style={{ gap: 20, marginBottom: 14 }}>
-                    <div className="stat">
-                      <span className="stat-value" style={{ color: scoreTone(result.resume.coverage.fitScore) }}>
-                        {result.resume.coverage.fitScore}
-                      </span>
-                      <span className="stat-label">Fit score</span>
-                    </div>
-                    <div className="stat">
-                      <span className="stat-value">
-                        {Math.round(result.resume.coverage.mustHaveCoverage * 100)}%
-                      </span>
-                      <span className="stat-label">Must-have coverage</span>
-                    </div>
-                    <div className="stat">
-                      <span className="stat-value">{result.resume.gaps.length}</span>
-                      <span className="stat-label">Open gaps</span>
-                    </div>
-                  </div>
+                  <p className="hint mb-16" style={{ display: "flex", gap: 6 }}>
+                    <IconInfo size={13} style={{ flex: "none", marginTop: 2 }} />
+                    Every requirement in the posting, and whether your profile contains evidence for it.
+                  </p>
                   {result.resume.coverage.entries.map((entry) => (
                     <div className="finding" key={entry.requirementId}>
                       <div>
-                        <span className={`chip ${entry.status}`}>{entry.status}</span>
+                        <span className={`chip ${entry.status}`}>{STATUS_LABEL[entry.status]}</span>
                       </div>
                       <div>
-                        <p className="small">{entry.requirement}</p>
+                        <p className="small" style={{ color: "var(--ink)" }}>
+                          {entry.requirement}
+                        </p>
                         {entry.missingEvidencePrompt && (
-                          <p className="hint" style={{ marginTop: 4 }}>{entry.missingEvidencePrompt}</p>
+                          <p className="hint" style={{ marginTop: 3 }}>
+                            {entry.missingEvidencePrompt}
+                          </p>
                         )}
                       </div>
                     </div>
@@ -409,26 +627,33 @@ export default function TailorPage() {
 
               {tab === "provenance" && (
                 <div>
-                  <p className="hint" style={{ marginBottom: 12 }}>
-                    Every generated line, the verbatim source it came from, and the requirements it addresses.
+                  <p className="hint mb-16" style={{ display: "flex", gap: 6 }}>
+                    <IconInfo size={13} style={{ flex: "none", marginTop: 2 }} />
+                    Each generated line, the exact words it came from, and the requirements it addresses.
                   </p>
                   {result.provenanceMap.map((entry) => (
-                    <div className="finding" key={entry.lineId}>
-                      <div className="mono small muted">{entry.lineId}</div>
+                    <div className="finding" key={entry.lineId} style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>
                       <div>
-                        <p className="small">{entry.text}</p>
-                        <div className="row" style={{ gap: 4, marginTop: 4 }}>
-                          {entry.requirementIds.map((id) => (
-                            <span className="chip" key={id}>
-                              {id}
-                            </span>
-                          ))}
-                        </div>
+                        <p className="small" style={{ color: "var(--ink)" }}>
+                          {entry.text}
+                        </p>
+                        {entry.requirementIds.length > 0 && (
+                          <div className="row" style={{ gap: 4, marginTop: 5 }}>
+                            {entry.requirementIds.map((id) => (
+                              <span className="chip" key={id}>
+                                {id}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                         <details className="prov">
-                          <summary>{entry.provenance.length} source quote(s)</summary>
+                          <summary>
+                            {entry.provenance.length} source quote
+                            {entry.provenance.length === 1 ? "" : "s"}
+                          </summary>
                           {entry.provenance.map((p) => (
                             <p className="prov-quote" key={p.id}>
-                              &ldquo;{p.quote}&rdquo; <span className="muted">- {p.sourceType}</span>
+                              &ldquo;{p.quote}&rdquo; <span className="muted">&mdash; {p.sourceType}</span>
                             </p>
                           ))}
                         </details>
@@ -436,9 +661,12 @@ export default function TailorPage() {
                     </div>
                   ))}
                   {result.dropped.length > 0 && (
-                    <div className="alert bad" style={{ marginTop: 14 }}>
-                      <strong>Excluded by the grounding guard</strong>
-                      <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                    <div className="alert bad mt-16">
+                      <strong>Removed by the grounding check</strong>
+                      <p style={{ marginTop: 4 }}>
+                        These lines carried claims we could not trace to your profile:
+                      </p>
+                      <ul>
                         {result.dropped.map((d) => (
                           <li key={d}>{d}</li>
                         ))}
@@ -452,26 +680,36 @@ export default function TailorPage() {
                 <div>
                   {result.resume.gaps.length === 0 ? (
                     <div className="alert good">
-                      Every requirement has at least partial supporting evidence in your profile.
+                      <strong style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <IconCheckCircle size={13} />
+                        Every requirement has supporting evidence.
+                      </strong>
                     </div>
                   ) : (
                     <>
-                      <p className="hint" style={{ marginBottom: 12 }}>
-                        These requirements have no supporting evidence. They are surfaced rather than padded into the
-                        resume.
+                      <p className="hint mb-16">
+                        These requirements have no supporting evidence in your profile, so they are
+                        reported here rather than invented in the resume.
                       </p>
                       {result.resume.gaps.map((gap) => (
                         <div className="finding" key={gap.requirementId}>
                           <div>
-                            <span className="badge bad">{gap.requirementId}</span>
+                            <span className="badge warn">Gap</span>
                           </div>
                           <div>
-                            <p className="small">{gap.requirement}</p>
-                            <p className="hint" style={{ marginTop: 4 }}>{gap.prompt}</p>
-                            <p className="hint" style={{ marginTop: 6 }}>
-                              If you have this experience, <Link href="/profile">answer it in the interview</Link> and
-                              re-tailor.
+                            <p className="small" style={{ color: "var(--ink)" }}>
+                              {gap.requirement}
                             </p>
+                            <p className="hint" style={{ marginTop: 3 }}>
+                              {gap.prompt}
+                            </p>
+                            <Link
+                              href="/profile"
+                              className="small"
+                              style={{ display: "inline-block", marginTop: 6 }}
+                            >
+                              Add evidence in the interview
+                            </Link>
                           </div>
                         </div>
                       ))}
@@ -479,6 +717,7 @@ export default function TailorPage() {
                   )}
                 </div>
               )}
+              </div>
             </>
           )}
         </div>
