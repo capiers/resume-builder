@@ -154,7 +154,9 @@ function contentWords(text: string): string[] {
  * The allowed-connective list is deliberately tiny so paraphrasing cannot smuggle
  * new claims in. Any violation is reported rather than silently dropped.
  */
-const ALLOWED_CONNECTIVES = new Set(["background", "targeting", "roles", "role", "senior"]);
+const ALLOWED_CONNECTIVES = new Set([
+  "background", "targeting", "roles", "role", "senior", "engineering", "leader",
+]);
 
 export function assertGrounded(
   bullet: { text: string; provenanceIds: string[] },
@@ -185,29 +187,49 @@ function roleRelevance(role: Role, job: JobPostingSpec): number {
   return score + titleHit * 2;
 }
 
+const ROLE_NOUNS: Array<[RegExp, string]> = [
+  [/\bengineering manager\b/i, "engineering manager"],
+  [/\b(director)\b/i, "director"],
+  [/\bsoftware engineer\b/i, "software engineer"],
+  [/\bdata engineer\b/i, "data engineer"],
+  [/\b(platform|infrastructure|backend|frontend|full.?stack|security|machine learning|ml|devops|site reliability)\s+engineer\b/i, "$1 engineer"],
+  [/\bengineer\b/i, "engineer"],
+  [/\bengineering\b/i, "engineering"],
+  [/\b(analyst)\b/i, "analyst"],
+  [/\b(scientist)\b/i, "scientist"],
+  [/\b(designer)\b/i, "designer"],
+  [/\b(architect)\b/i, "architect"],
+  [/\b(product manager)\b/i, "product manager"],
+  [/\b(manager)\b/i, "manager"],
+  [/\b(director)\b/i, "director"],
+  [/\b(vp|vice president)\b/i, "vice president"],
+];
+
 /**
- * The summary is assembled from profile facts only. The job title is reduced to a
- * seniority/role noun before use and is never copied verbatim, because job titles
- * can carry compensation or other numbers that must not become resume claims.
+ * Reduce a job title to a role noun that is safe to write in a summary. Anything
+ * that is not a recognised role word yields nothing, which is better than emitting
+ * a title that might carry compensation or other numbers.
  */
 export function jobRoleNoun(job: JobPostingSpec): string {
   const title = job.title ?? "";
   if (!title || /not detected/i.test(title)) return "";
   const cleaned = title
-    .split(/[-–—|,(]/)[0]!
-    .replace(/\$\s?\d[\d,.]*\s*(?:[kKmM])?/g, "")
-    .replace(/\d[\d,.]*\s*(?:%|k|m)?/gi, "")
-    .replace(/\b(base|salary|equity|bonus|ote)\b/gi, "")
+    .replace(/\$\s?\d[\d,.]*\s*(?:[kKmM])?/g, " ")
+    .replace(/\d[\d,.]*\s*(?:%|k|m)?/gi, " ")
+    .replace(/\b(base|salary|equity|bonus|ote|plus|usd|per year|annually)\b/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
-  if (!cleaned) return "";
-  const seniority = /^(senior|sr\.?|staff|principal|lead|junior|jr\.?)/i.exec(cleaned)?.[0] ?? "";
-  const roleWord =
-    /(engineer|developer|manager|director|analyst|scientist|designer|architect|specialist|consultant|officer|lead|president)/i.exec(
-      cleaned,
-    )?.[0] ?? "";
-  if (!roleWord) return "";
-  return `${seniority} ${roleWord}`.toLowerCase().replace(/\s+/g, " ").trim();
+
+  const seniority = /^(senior|sr\.?|staff|principal|lead|junior|jr\.?)/i.exec(cleaned)?.[0]?.toLowerCase() ?? "";
+  for (const [re, noun] of ROLE_NOUNS) {
+    if (re.test(cleaned)) {
+      const base = noun.includes("$1")
+        ? noun.replace("$1", (re.exec(cleaned)?.[1] ?? "").toLowerCase())
+        : noun;
+      return `${seniority} ${base}`.toLowerCase().replace(/\s+/g, " ").trim();
+    }
+  }
+  return "";
 }
 
 function summarize(
@@ -390,6 +412,19 @@ export function tailorResume(input: {
   }
 
   const provenanceMap: ProvenanceMapEntry[] = [
+    ...(summary.text && summary.provenanceIds.length
+      ? [
+          {
+            lineId: "summary",
+            text: summary.text,
+            provenance: summary.provenanceIds
+              .map((id) => provById.get(id))
+              .filter((p): p is NonNullable<typeof p> => Boolean(p))
+              .map((p) => ({ id: p.id, sourceType: p.sourceType, sourceRef: p.sourceRef, quote: p.quote })),
+            requirementIds: [],
+          },
+        ]
+      : []),
     ...roles.flatMap((r) =>
       r.bullets.map((b) => ({
         lineId: b.id,

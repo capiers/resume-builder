@@ -247,12 +247,20 @@ function applyAnswers(
     if (bulletOwner) {
       const bullet = bulletOwner.bullets.find((b) => b.id === answer.targetId)!;
       bullet.provenanceIds = [...new Set([...bullet.provenanceIds, provId])];
-      const enrichment = answer.facts.metric ?? answer.facts.text;
-      if (enrichment) {
-        bullet.text = enrichment.trim();
-        bullet.hasMetric = /\d/.test(enrichment);
-      } else if (!bullet.hasMetric && /\d/.test(answer.answer) && answer.answer.length <= 220) {
-        // A typed answer that states a result is itself the improved line.
+      const replacement = answer.facts.text;
+      if (replacement && replacement.trim().length > 3) {
+        // The user supplied the full line; use it verbatim and cite their answer.
+        bullet.text = replacement.trim();
+        bullet.hasMetric = /\d/.test(replacement);
+      } else if (answer.facts.metric) {
+        // A bare metric enriches the existing line; it never replaces it.
+        const metric = answer.facts.metric.trim();
+        if (metric && !normalize(bullet.text).includes(normalize(metric))) {
+          bullet.text = `${bullet.text.replace(/[.\s]+$/, "")} (${metric})`;
+        }
+        bullet.hasMetric = true;
+      } else if (!bullet.hasMetric && /\d/.test(answer.answer) && answer.answer.length <= 400 && answer.answer.split(/\s+/).length >= 5) {
+        // A typed answer that states a full result becomes the bullet, cited from the answer.
         bullet.text = answer.answer.trim();
         bullet.hasMetric = true;
       }
@@ -271,9 +279,12 @@ function applyAnswers(
       }
       if (answer.facts.title) role.title = answer.facts.title;
       if (answer.facts.organization) role.organization = answer.facts.organization;
-      if (answer.facts.addBullet === "true" || answer.facts.addBullet === undefined) {
+      // An answer that only corrects metadata must never become an achievement bullet.
+      const isMetadataAnswer = Boolean(answer.facts.dates || answer.facts.title || answer.facts.organization);
+      if (answer.facts.addBullet === "true" || (answer.facts.addBullet === undefined && !isMetadataAnswer)) {
         const isNew = !role.bullets.some((b) => normalize(b.text) === normalize(answer.answer));
-        if (isNew && !answer.facts.dates && !answer.facts.title) {
+        const looksLikeAchievement = /\d/.test(answer.answer) || answer.answer.split(/\s+/).length >= 8;
+        if (isNew && looksLikeAchievement) {
           role.bullets.push({
             id: `${role.id}.answer.${role.bullets.length + 1}`,
             text: answer.answer.trim(),
@@ -330,10 +341,7 @@ export function skillVerdict(answer: string, explicit?: string): "affirmed" | "d
   return "ambiguous";
 }
 
-function collectQuestions(
-  profile: CandidateProfile,
-  provenance: CandidateProfile["provenance"] = profile.provenance,
-): OpenQuestion[] {
+function collectQuestions(profile: CandidateProfile): OpenQuestion[] {
   const questions: OpenQuestion[] = [];
   let n = 0;
   // Question ids must be stable across merges so a later answer cannot overwrite

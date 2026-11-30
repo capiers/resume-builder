@@ -38,8 +38,8 @@ describe("grounding rule: no fabricated claims reach the resume", () => {
   it("reduces a job title to a role noun and strips pay and seniority markers", () => {
     const noun = (title: string) =>
       jobRoleNoun(extractJobSpec({ text: `${title}\nRequirements\n- One thing\n`, id: "j" }));
-    expect(noun("Senior Software Engineer - $250,000 base + equity")).toBe("senior engineer");
-    expect(noun("Staff Data Engineer")).toBe("staff engineer");
+    expect(noun("Senior Software Engineer - $250,000 base + equity")).toBe("senior software engineer");
+    expect(noun("Staff Data Engineer")).toBe("staff data engineer");
     expect(noun("Director of Engineering")).toBe("director");
     expect(noun("$300k Head of Payments")).toBe("");
   });
@@ -97,13 +97,42 @@ describe("grounding rule: no fabricated claims reach the resume", () => {
 });
 
 describe("grounding rule: interview answers", () => {
-  it("treats a denial as removal, not confirmation", () => {
+  it("classifies only a clear affirmative as confirmation", () => {
     expect(skillVerdict("I have never used Kubernetes.")).toBe("denied");
     expect(skillVerdict("No experience with Rust at all")).toBe("denied");
+    expect(skillVerdict("I used it once, but never in production")).toBe("denied");
     expect(skillVerdict("Yes, I used it daily for three years")).toBe("affirmed");
     expect(skillVerdict("It came up sometimes", "false")).toBe("denied");
     expect(skillVerdict("It came up sometimes", "true")).toBe("affirmed");
     expect(skillVerdict("It came up sometimes")).toBe("ambiguous");
+    expect(skillVerdict("Yes, I have not used it")).toBe("denied");
+  });
+
+  it("enriches a bullet with a bare metric instead of replacing it", () => {
+    const { profile } = build(SAMPLE_RESUME);
+    const bullet = profile.roles[0]!.bullets.find((b) => /Responsible for/.test(b.text))!;
+    const { profile: after } = buildProfile({
+      parsed: { ...parseResume({ text: "x", sourceLabel: "t" }), roles: [], skills: [], education: [], certifications: [] },
+      existing: profile,
+      answers: [{ questionId: "q-m", targetId: bullet.id, answer: "3 squads", facts: { metric: "3 squads" } }],
+    });
+    const updated = after.roles[0]!.bullets.find((b) => b.id === bullet.id)!;
+    expect(updated.text).toContain("Responsible for");
+    expect(updated.text).toContain("3 squads");
+  });
+
+  it("does not turn a date correction into an achievement bullet", () => {
+    const { profile } = build(SAMPLE_RESUME);
+    const role = profile.roles[0]!;
+    const before = role.bullets.length;
+    const { profile: after } = buildProfile({
+      parsed: { ...parseResume({ text: "x", sourceLabel: "t" }), roles: [], skills: [], education: [], certifications: [] },
+      existing: profile,
+      answers: [
+        { questionId: "q-d", targetId: role.id, answer: "2021-03 to present", facts: { dates: "2021-03|present" } },
+      ],
+    });
+    expect(after.roles[0]!.bullets.length).toBe(before);
   });
 
   it("removes a skill the candidate explicitly denies", () => {
@@ -186,6 +215,26 @@ describe("grounding rule: education and certifications", () => {
     const { profile } = build();
     const mba = profile.education.find((e) => /mba/i.test(e.credential));
     expect(mba).toBeUndefined();
+  });
+
+  it("keeps education and certifications in the tailored resume", () => {
+    const { profile } = build();
+    const job = extractJobSpec({ text: SAMPLE_JOB, id: "job.test" });
+    const { resume } = tailorResume({ profile, job, options: { targetLength: "full_cv" } });
+    expect(resume.education.length).toBeGreaterThan(0);
+    expect(resume.education[0]).toContain("University of Washington");
+    expect(resume.certifications.some((c) => /AWS Certified/.test(c))).toBe(true);
+  });
+
+  it("does not lose legitimate bullets to the grounding guard on a normal resume", () => {
+    const { profile } = build();
+    const job = extractJobSpec({ text: SAMPLE_JOB, id: "job.test" });
+    const { resume, dropped } = tailorResume({ profile, job, options: { targetLength: "full_cv" } });
+    const totalSourceBullets = profile.roles.reduce((n, r) => n + r.bullets.length, 0);
+    const totalOut = resume.roles.reduce((n, r) => n + r.bullets.length, 0);
+    expect(dropped).toHaveLength(0);
+    expect(totalOut).toBe(totalSourceBullets);
+    expect(resume.skills.length).toBeGreaterThan(0);
   });
 });
 

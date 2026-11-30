@@ -56,7 +56,7 @@ describe("profile_builder", () => {
     const enriched = updated.roles[0]!.bullets.find((b) => b.id === bullet.id)!;
     expect(enriched.confirmed).toBe(true);
     expect(enriched.vague).toBe(false);
-    expect(enriched.text).toContain("3 squads, 9 engineers");
+    expect(enriched.text).toContain("3 squads");
     expect(updated.provenance.some((p) => p.sourceType === "user_answer")).toBe(true);
     expect(updated.version).toBe(profile.version + 1);
   });

@@ -159,9 +159,17 @@ function evidenceMatchesWords(
   if (!haystack) return false;
   const haystackWords = new Set(haystack.split(" ").flatMap((w) => stem(w)));
   if (terms.words.length === 0) return false;
-  const hits =
-    terms.words.filter((w) => haystackWords.has(w)).length +
-    (terms.synonyms.some((s) => (s.includes(" ") ? haystack.includes(s) : haystackWords.has(s))) ? 2 : 0);
+  // Single-token skills must match a whole word: "Go" must not match "going-live".
+  const wordHits = terms.words.filter((w) => haystackWords.has(w)).length;
+  const synonymHit = terms.synonyms.some((s) => {
+    if (s.includes(" ")) return haystack.includes(s);
+    // Multi-letter synonyms also need whole-word equality for the same reason.
+    return haystackWords.has(s);
+  });
+  // Short terms (<= 3 chars) are too ambiguous to satisfy a requirement on their own.
+  const distinctiveHits = terms.words.filter((w) => w.length > 3 && haystackWords.has(w)).length;
+  if (distinctiveHits === 0 && !synonymHit) return false;
+  const hits = wordHits + (synonymHit ? 2 : 0);
   const needed = Math.max(1, Math.ceil(terms.words.length * 0.5));
   return hits >= needed;
 }

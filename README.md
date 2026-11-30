@@ -34,8 +34,18 @@ never padded with synthetic metrics for them.
 
 **Interview answers.** A skill answer is classified as affirmed, denied, or ambiguous by
 `skillVerdict`. A denial **removes** the skill; an ambiguous answer records evidence but leaves the
-skill unconfirmed; only an affirmative answer confirms it. A typed answer containing a number
-replaces the vague bullet it was answering and is cited from that answer's own provenance record.
+skill unconfirmed; only an affirmative answer confirms it. A bare `No` counts as ambiguous rather
+than denied, so the skill is never confirmed on a weak answer.
+
+A typed answer containing a number becomes the bullet it answers and is cited from that answer's own
+provenance record. An explicit `facts.metric` is appended to the existing line rather than replacing
+it. An answer that only corrects dates, a title, or an employer is treated as metadata and never
+turns into an achievement bullet.
+
+**User-asserted vs verified.** The rule permits an answer to introduce a fact, so a user who types
+"won a Nobel prize" will see it cited to their own answer. That is user assertion, not verification:
+the app cannot tell a true claim from a false one. What it does guarantee is that the app never
+originates such a claim itself.
 
 ## Architecture
 
@@ -108,8 +118,10 @@ every bullet and to the generated summary:
 This is what makes the adversarial "the job asks for Rust" case safe: Rust is reported as a gap and
 never appears in the generated resume. See `tests/grounding.test.ts`.
 
-`verifyArtifact` then re-checks the finished document: every emitted bullet must resolve to a source
-quote, the summary must be provenanced, and the structure must be ATS-readable.
+`verifyArtifact` then re-checks the finished document: it re-runs `assertGrounded` against each
+line's recorded source quotes, so a line whose text drifted from its provenance is caught even if the
+tailor let it through. It also requires the summary to be provenanced and the structure to be
+ATS-readable.
 
 ## Coverage scoring
 
@@ -125,6 +137,9 @@ Two deliberate rules prevent inflated fit scores:
   the dated timeline; `5+ years Kubernetes` is **not**, because tenure says nothing about Kubernetes.
 - **A bare keyword list is not evidence.** A skill only counts once it has a provenance record or
   the user has confirmed it.
+- **Short terms need a distinctive match.** A two-letter skill like `Go` cannot be satisfied by
+  "going-live", because a requirement with no distinctive word longer than three characters is not
+  credited from a weak match.
 
 ## Testing
 
@@ -148,7 +163,7 @@ budgets, layout options, and DOCX/PDF byte validity.
 | Parser + profile + Q&A loop | Done |
 | Job URL pipeline + matching | Done |
 | Critic + tailor + renderer | Done |
-| Evaluation and guardrails | Done (60 tests) |
+| Evaluation and guardrails | Done (65 tests) |
 
 ## Deliberately not included yet
 

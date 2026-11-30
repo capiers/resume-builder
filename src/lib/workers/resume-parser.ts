@@ -337,11 +337,17 @@ export function parseResume(input: ParseInput): ParsedResume {
       const credential = line.trim();
       const institution = next && !/^(bachelor|master|phd|mba)/i.test(next) ? next.trim() : "";
       if (institution) i += 1;
-      if (credential) education.push({ credential, institution, raw: `${credential} ${institution}`.trim() });
+      if (credential) {
+        const raw = `${credential} ${institution}`.trim();
+        // Each education block gets its own provenance record so the builder can cite it.
+        addProvenance(raw, 0.9);
+        education.push({ credential, institution, raw });
+      }
     }
   }
 
   const certifications = sectionText("certifications").map((l) => stripBulletPrefix(l));
+  for (const cert of certifications) addProvenance(cert, 0.9);
   const projects = sectionText("projects").map((l) => {
     const text = stripBulletPrefix(l);
     const [name, ...rest] = text.split(/[:|-]/);

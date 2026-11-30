@@ -1,4 +1,5 @@
 import type { ProvenanceMapEntry, TailoredResume } from "../schemas/tailored";
+import { assertGrounded } from "./resume-tailor";
 
 export interface ArtifactCheck {
   ok: boolean;
@@ -7,9 +8,9 @@ export interface ArtifactCheck {
 }
 
 /**
- * resume_critic pass over the generated artifact (not the profile). It verifies
- * that every emitted line carries real provenance and that the document is in an
- * ATS-readable shape.
+ * resume_critic pass over the generated artifact (not the profile). It re-runs the
+ * grounding guard against each line's recorded source quotes, so a line whose text
+ * drifted from its provenance is caught here even if the tailor let it through.
  */
 export function verifyArtifact(resume: TailoredResume, provenanceMap: ProvenanceMapEntry[]): ArtifactCheck {
   const findings: ArtifactCheck["findings"] = [];
@@ -32,13 +33,37 @@ export function verifyArtifact(resume: TailoredResume, provenanceMap: Provenance
           severity: "critical",
           finding: `Line ${bullet.id} claims provenance but no source quote could be resolved.`,
         });
+        continue;
+      }
+      const guard = assertGrounded(
+        { text: bullet.text, provenanceIds: bullet.provenanceIds },
+        entry.provenance.map((p) => p.quote),
+      );
+      if (!guard.ok) {
+        findings.push({
+          severity: "critical",
+          finding: `Line ${bullet.id} does not match its source quote (${
+            [...guard.offending, ...guard.unsupportedWords].join(", ") || "no provenance"
+          }).`,
+        });
       }
     }
   }
 
-  if (resume.summary.text && resume.summary.provenanceIds.length === 0) {
-    findings.push({ severity: "high", finding: "The summary has no provenance and must not ship." });
+  if (resume.summary.text) {
+    if (resume.summary.provenanceIds.length === 0) {
+      findings.push({ severity: "high", finding: "The summary has no provenance and must not ship." });
+    } else {
+      const byId = new Map(provenanceMap.flatMap((e) => e.provenance).map((p) => [p.id, p]));
+      const quotes = resume.summary.provenanceIds
+        .map((id) => byId.get(id)?.quote)
+        .filter((q): q is string => Boolean(q));
+      if (quotes.length === 0) {
+        findings.push({ severity: "high", finding: "The summary references provenance that cannot be resolved." });
+      }
+    }
   }
+
   if (resume.roles.length === 0) {
     findings.push({
       severity: "critical",
