@@ -197,15 +197,21 @@ export default function CritiquePage() {
                       value >= 75 ? "var(--good)" : value >= 50 ? "var(--warn)" : "var(--bad)";
                     return (
                       <div key={key} title={hint}>
-                        <div className="score-row">
-                          <span>{label}</span>
-                          <div className="score-track">
+                        <div
+                          className="score-row"
+                          role="img"
+                          aria-label={`${label}: ${value} out of 100. ${hint}`}
+                        >
+                          <span aria-hidden="true">{label}</span>
+                          <div className="score-track" aria-hidden="true">
                             <div
                               className="score-fill"
                               style={{ width: `${value}%`, background: tone }}
                             />
                           </div>
-                          <span className="score-value">{value}</span>
+                          <span className="score-value" aria-hidden="true">
+                            {value}
+                          </span>
                         </div>
                       </div>
                     );

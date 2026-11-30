@@ -506,9 +506,9 @@ export default function TailorPage() {
                             : "Verification needs attention"}
                         </span>
                       ) : (
-                        <span className="badge neutral">
+                        <span className="badge neutral" title="Verification ran when this resume was built.">
                           <IconShield size={12} />
-                          Every line traced to your profile
+                          Built from your profile
                         </span>
                       )}
                       <span className="badge neutral">{LENGTH_LABEL[result.resume.targetLength]}</span>

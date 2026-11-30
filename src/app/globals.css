@@ -11,8 +11,9 @@
 
   --ink: #12131a;
   --ink-2: #4a4d59;
-  --ink-3: #7b7f8c;
-  --ink-4: #a4a7b1;
+  /* Contrast-checked against --surface and --bg: 5.98:1 and 4.86:1, both WCAG AA. */
+  --ink-3: #5c5f6a;
+  --ink-4: #6b6e7b;
 
   --line: #e7e7e3;
   --line-strong: #d6d6d0;
@@ -688,6 +689,19 @@ select {
 .score-track { height: 5px; background: #ececea; border-radius: 99px; overflow: hidden; }
 .score-fill { height: 100%; border-radius: 99px; transition: width 400ms cubic-bezier(0.2, 0.7, 0.3, 1); }
 .score-value { font-family: var(--mono); font-size: 11.5px; text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+/* Below ~430px the fixed label column squeezes the track to nothing, so the
+   label moves above its bar. */
+@media (max-width: 480px) {
+  .score-row {
+    grid-template-columns: minmax(0, 1fr) 30px;
+    grid-template-areas: "label value" "track track";
+    gap: 4px 10px;
+  }
+  .score-row > span:first-child { grid-area: label; }
+  .score-track { grid-area: track; }
+  .score-value { grid-area: value; }
+}
 
 /* ------------------------------------------------------------------ *
  * Findings, questions, timeline

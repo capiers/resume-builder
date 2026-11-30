@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { api } from "@/components/client";
@@ -238,6 +239,12 @@ export default function ImportPage() {
                 {busy ? "Reading your resume" : "Import resume"}
               </button>
             </div>
+
+            <p className="hint" style={{ marginTop: 2 }}>
+              In a hurry? After importing you can go straight to the{" "}
+              <Link href="/critique">critique</Link> or <Link href="/tailor">a target job</Link>, and
+              fill in profile details later.
+            </p>
           </div>
         </section>
 
