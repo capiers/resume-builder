@@ -100,7 +100,7 @@ export default function ProfilePage() {
   if (loading) {
     return (
       <>
-        <PageHeader step="Step 2 of 4" title="Master profile" description="Loading your profile\u2026" />
+        <PageHeader step="Step 2 of 4" title="Master profile" description="Loading your profile…" />
         <div className="grid grid-3">
           {[0, 1, 2].map((i) => (
             <div className="skeleton" key={i} style={{ height: 78 }} />

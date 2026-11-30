@@ -150,7 +150,8 @@ export default function ImportPage() {
             <span className="card-title" id="document-heading">
               <IconFile size={15} />
               Your document
-            </span>            {file && (
+            </span>
+            {file && (
               <span className="file-pill">
                 {file.name}
                 <button
@@ -164,9 +165,10 @@ export default function ImportPage() {
             )}
           </div>
           <div className="card-body stack">
-            <div
+            {/* A real <label> wrapping a visually hidden file input: one interactive
+                control, no nested buttons, keyboard and screen-reader friendly. */}
+            <label
               className={`dropzone ${dragging ? "is-dragging" : ""} ${file ? "has-file" : ""}`}
-              onClick={() => inputRef.current?.click()}
               onDragOver={(event) => {
                 event.preventDefault();
                 setDragging(true);
@@ -177,32 +179,24 @@ export default function ImportPage() {
                 setDragging(false);
                 acceptFile(event.dataTransfer.files?.[0] ?? null);
               }}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  inputRef.current?.click();
-                }
-              }}
             >
-              <div className="dropzone-icon">
-                {file ? <IconCheckCircle size={19} /> : <IconUpload size={19} />}
-              </div>
-              <div className="dropzone-title">
-                {file ? "File ready to import" : "Drop your resume here, or click to browse"}
-              </div>
-              <div className="dropzone-hint">
-                {file ? "Press Import below when you are ready." : "PDF, DOCX, TXT, MD \u00b7 up to 12 MB"}
-              </div>
               <input
                 ref={inputRef}
+                className="visually-hidden"
                 type="file"
                 accept={ACCEPTED}
-                aria-label="Resume file"
                 onChange={(event) => acceptFile(event.target.files?.[0] ?? null)}
               />
-            </div>
+              <span className="dropzone-icon" aria-hidden="true">
+                {file ? <IconCheckCircle size={19} /> : <IconUpload size={19} />}
+              </span>
+              <span className="dropzone-title">
+                {file ? "File ready to import" : "Drop your resume here, or browse"}
+              </span>
+              <span className="dropzone-hint">
+                {file ? "Press Import below when you are ready." : "PDF, DOCX, TXT, MD \u00b7 up to 12 MB"}
+              </span>
+            </label>
 
             <div className="or-divider">or paste it</div>
 

@@ -438,7 +438,30 @@ export default function TailorPage() {
 
           {result && (
             <>
-              <div className="tabs" role="tablist">
+              <div
+                className="tabs"
+                role="tablist"
+                aria-label="Tailored resume views"
+                onKeyDown={(event) => {
+                  // Roving focus: arrows and Home/End move between tabs.
+                  const order: Tab[] = ["preview", "coverage", "provenance", "gaps"];
+                  const index = order.indexOf(tab);
+                  const next =
+                    event.key === "ArrowRight"
+                      ? order[(index + 1) % order.length]
+                      : event.key === "ArrowLeft"
+                        ? order[(index - 1 + order.length) % order.length]
+                        : event.key === "Home"
+                          ? order[0]
+                          : event.key === "End"
+                            ? order[order.length - 1]
+                            : undefined;
+                  if (!next) return;
+                  event.preventDefault();
+                  setTab(next);
+                  document.getElementById(`tab-${next}`)?.focus();
+                }}
+              >
                 {(
                   [
                     ["preview", "Preview", null],
@@ -449,8 +472,12 @@ export default function TailorPage() {
                 ).map(([key, label, count]) => (
                   <button
                     key={key}
+                    id={`tab-${key}`}
                     role="tab"
+                    type="button"
                     aria-selected={tab === key}
+                    aria-controls="tailor-panel"
+                    tabIndex={tab === key ? 0 : -1}
                     className={`tab ${tab === key ? "active" : ""}`}
                     onClick={() => setTab(key)}
                   >
@@ -460,6 +487,13 @@ export default function TailorPage() {
                 ))}
               </div>
 
+              <div
+                id="tailor-panel"
+                role="tabpanel"
+                aria-labelledby={`tab-${tab}`}
+                tabIndex={0}
+                style={{ outlineOffset: 4 }}
+              >
               {tab === "preview" && (
                 <>
                   <div className="row row-between mb-16" style={{ gap: 10 }}>
@@ -683,6 +717,7 @@ export default function TailorPage() {
                   )}
                 </div>
               )}
+              </div>
             </>
           )}
         </div>
