@@ -188,6 +188,34 @@ export function IconRefresh(props: IconProps) {
   );
 }
 
+export function IconPencil(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4.5 19.5h4l10-10a2.1 2.1 0 0 0-3-3l-10 10z" />
+      <path d="M14.5 6.5l3 3" />
+    </Icon>
+  );
+}
+
+export function IconPlus(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12 5v14M5 12h14" />
+    </Icon>
+  );
+}
+
+export function IconTrash(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4.5 7h15" />
+      <path d="M9.5 7V4.8h5V7" />
+      <path d="M6.5 7l1 12.2a1.6 1.6 0 0 0 1.6 1.5h5.8a1.6 1.6 0 0 0 1.6-1.5L17.5 7" />
+      <path d="M10.5 11v6M13.5 11v6" />
+    </Icon>
+  );
+}
+
 export function IconTemplate(props: IconProps) {
   return (
     <Icon {...props}>

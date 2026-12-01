@@ -232,11 +232,92 @@ function applyAnswers(
       });
     }
 
-    if (answer.targetId === "identity") {
-      if (answer.facts.name) next.identity.name = answer.facts.name;
-      if (answer.facts.headline) next.identity.headline = answer.facts.headline;
-      if (answer.facts.email) next.identity.email = answer.facts.email;
-      if (answer.facts.location) next.identity.location = answer.facts.location;
+    const identityField =
+      answer.targetId === "identity"
+        ? "name"
+        : answer.targetId.startsWith("identity.")
+          ? answer.targetId.slice("identity.".length)
+          : null;
+    if (identityField && (identityField === "name" || identityField === "email" || identityField === "headline" || identityField === "location")) {
+      // The UI sends free text rather than structured facts, so the typed answer is
+      // the value. Trailing punctuation is trimmed so "Jordan Ellis." is a clean name.
+      const typed = answer.answer.trim().replace(/^["']|["'.]+$/g, "").trim();
+      const value = (answer.facts[identityField] ?? typed) || "";
+      if (value) {
+        // An explicit fact always wins; free text only fills a field that is empty,
+        // so one answer cannot silently overwrite another.
+        if (answer.facts[identityField] || !next.identity[identityField]) {
+          next.identity[identityField] = value;
+        }
+      }
+      next.updatedAt = now;
+      continue;
+    }
+
+    // The from-scratch interview can create the first role and skill set, because
+    // there is no parsed document to attach those answers to.
+    if (answer.targetId === "role.new.1") {
+      const text = answer.answer.trim();
+      const match = /^(.+?)\s+(?:at|@)\s+(.+)$/i.exec(text);
+      const title = match?.[1]?.trim() || text;
+      const organization = match?.[2]?.trim() || "";
+      const already = next.roles.find(
+        (r) => normalize(r.title) === normalize(title) && normalize(r.organization) === normalize(organization),
+      );
+      if (!already) {
+        next.roles.push({
+          id: "role.manual.1",
+          title,
+          organization,
+          bullets: [],
+          skills: [],
+          provenanceIds: [provId],
+          confirmed: true,
+        });
+      }
+      next.updatedAt = now;
+      continue;
+    }
+
+    if (answer.targetId === "skills.new") {
+      const names = answer.answer
+        .split(/[,;\n]/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 1 && s.length < 40);
+      for (const name of names) {
+        const key = normalize(name);
+        if (next.skills.some((s) => normalize(s.name) === key)) continue;
+        next.skills.push({
+          id: `skill.${key.replace(/\s+/g, "-")}`,
+          name,
+          proficiency: "proficient",
+          category: "technical",
+          provenanceIds: [provId],
+          confirmed: true,
+        });
+      }
+      next.updatedAt = now;
+      continue;
+    }
+
+    const newBullet = /^role\.new\.(\d+)\.bullet\.(\d+)$/.exec(answer.targetId);
+    if (newBullet) {
+      const roleId = `role.manual.${newBullet[1]}`;
+      const target = next.roles.find((r) => r.id === roleId);
+      const text = answer.answer.trim();
+      if (target && text) {
+        const isNew = !target.bullets.some((b) => normalize(b.text) === normalize(text));
+        if (isNew) {
+          target.bullets.push({
+            id: `${roleId}.mb${target.bullets.length + 1}`,
+            text,
+            hasMetric: /\d/.test(text),
+            provenanceIds: [provId],
+            vague: false,
+            confirmed: true,
+          });
+        }
+      }
       next.updatedAt = now;
       continue;
     }
@@ -361,8 +442,44 @@ function collectQuestions(profile: CandidateProfile): OpenQuestion[] {
     add({
       kind: "missing_contact",
       question: "What name should appear at the top of your resume?",
-      gain: 0.9,
+      gain: 0.95,
       targetId: "identity",
+    });
+  }
+
+  // A profile started from scratch has no resume behind it, so the first round has
+  // to gather the backbone: contact details and the most recent role.
+  if (profile.roles.length === 0 && profile.provenance.length === 0) {
+    if (!profile.identity.email) {
+      add({
+        kind: "missing_contact",
+        question: "What email address should employers use to reach you?",
+        gain: 0.9,
+        targetId: "identity.email",
+      });
+    }
+    add({
+      kind: "missing_ownership",
+      question:
+        "What is the most recent job title you have held, and where did you hold it? Answer as 'Title at Employer'.",
+      gain: 0.94,
+      targetId: "role.new.1",
+      context: "Your most recent role",
+    });
+    add({
+      kind: "missing_scope",
+      question:
+        "What did you achieve in that role? One line, starting with an action verb and including a number if you can.",
+      gain: 0.9,
+      targetId: "role.new.1.bullet.1",
+      context: "Your most recent role",
+    });
+    add({
+      kind: "missing_skill_evidence",
+      question: "Which three skills or tools are you strongest with?",
+      gain: 0.75,
+      targetId: "skills.new",
+      context: "Skills",
     });
   }
 

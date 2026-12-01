@@ -99,12 +99,29 @@ Workspace data is stored as JSON under the OS app-data directory
 The four screens form a single guided flow, and every page states which step it is and what to do
 next. The sidebar marks completed steps with a check.
 
-1. **Import** (`/import`) - upload PDF/DOCX or paste text; see detected sections and parser notes.
+1. **Import or build** (`/import`) - upload PDF/DOCX, paste text, or choose *Build one* (`/build`) when
+   there is no existing resume. Both routes produce the same master profile.
 2. **Master profile** (`/profile`) - adaptive interview ranked by information gain, plus the
    provenanced career timeline.
 3. **Critique** (`/critique`) - rubric scores, prioritized findings, and grounded rewrites.
 4. **Target job** (`/tailor`) - fetch or paste a posting, inspect requirement coverage, generate a
    variant, audit provenance line by line, review open gaps.
+
+### Starting without a resume
+
+`/build` is a form for candidates who have no document to upload. They enter contact details, roles
+with dates, achievement lines, skills, education, and certifications.
+
+`authorProfile` (in `src/lib/workers/profile-author.ts`) turns that input into a normal
+`CandidateProfile`. Every entry is recorded as a `user_answer` provenance record holding the typed
+text verbatim, so the same `assertGrounded` guard that protects imported resumes also protects typed
+ones: a line can only ship if it traces to something the candidate actually stated. Unchanged rows
+keep their previous citations, so re-saving a profile that began life as a resume does not discard
+its resume provenance.
+
+`/api/interview` also bootstraps: when no profile exists it returns a blank one plus backbone
+questions (name, email, most recent role, a first achievement, strongest skills) instead of a 404, so
+someone can also start from the interview rather than the form.
 
 UI conventions live in `src/app/globals.css` (design tokens, components) and
 `src/components/` (`ui.tsx` for page header/empty state/step rail, `icons.tsx` for the inline icon
@@ -146,9 +163,9 @@ Two deliberate rules prevent inflated fit scores:
   the dated timeline; `5+ years Kubernetes` is **not**, because tenure says nothing about Kubernetes.
 - **A bare keyword list is not evidence.** A skill only counts once it has a provenance record or
   the user has confirmed it.
-- **Short terms need a distinctive match.** A two-letter skill like `Go` cannot be satisfied by
-  "going-live", because a requirement with no distinctive word longer than three characters is not
-  credited from a weak match.
+- **Short terms need a distinctive match.** A two-character skill like `Go` cannot be satisfied by
+  "going-live": short words are only considered when they are on a small allow-list of real skills
+  (`go`, `c`, `r`, `sql`, `qa`, `ml`, and similar).
 
 ## Testing
 
@@ -159,9 +176,11 @@ npm test
 Coverage includes: multi-format parsing, chronology and role segmentation, vague-claim detection,
 question ranking and stable question ids, contradiction detection on overlapping dates, job
 requirement bucketing, private URL rejection including every redirect hop, coverage scoring
-(including the tenure-vs-skill distinction), critique scoring, tailoring provenance, the
+(including the tenure-vs-skill distinction, short skills like SQL, and stemming that does not
+double-count a word), critique scoring, tailoring provenance, the
 hallucination guard (unit substitution, magnitude changes, invented awards, missing provenance),
-interview denial handling, education/certification provenance, artifact verification, one-page
+interview denial handling, education/certification provenance, from-scratch authoring and its
+bootstrap interview, artifact verification, one-page
 budgets, layout options, and DOCX/PDF byte validity.
 
 ## Milestone status
@@ -172,7 +191,7 @@ budgets, layout options, and DOCX/PDF byte validity.
 | Parser + profile + Q&A loop | Done |
 | Job URL pipeline + matching | Done |
 | Critic + tailor + renderer | Done |
-| Evaluation and guardrails | Done (65 tests) |
+| Evaluation and guardrails | Done (80 tests) |
 
 ## Deliberately not included yet
 

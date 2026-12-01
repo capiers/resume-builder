@@ -1,10 +1,60 @@
 import { describe, expect, it } from "vitest";
-import { totalExperienceYears } from "@/lib/workers/coverage";
+import { buildCoverage, totalExperienceYears } from "@/lib/workers/coverage";
+import { authorProfile } from "@/lib/workers/profile-author";
 import { tailorResume } from "@/lib/workers/resume-tailor";
 import { parseResume } from "@/lib/workers/resume-parser";
 import { buildProfile } from "@/lib/workers/profile-builder";
 import { extractJobSpec } from "@/lib/workers/job-fetcher";
 import { SAMPLE_JOB, SAMPLE_RESUME } from "./fixtures";
+
+describe("matching a requirement to evidence", () => {
+  const profile = (() => {
+    const parsed = parseResume({ text: SAMPLE_RESUME, sourceLabel: "text:test" });
+    return buildProfile({ parsed }).profile;
+  })();
+
+  function statusFor(requirement: string): string {
+    const job = extractJobSpec({ text: `Role\nRequirements\n- ${requirement}\n`, id: "job.req" });
+    return buildCoverage(profile, job).entries[0]?.status ?? "missing";
+  }
+
+  it("recognises a short skill like SQL instead of discarding it", () => {
+    // A three-character skill used to be filtered out as noise, so a candidate who
+    // listed it still showed as having no evidence.
+    const withSql = authorProfile({
+      manual: {
+        name: "Ada Byron",
+        headline: "Analyst",
+        email: "",
+        phone: "",
+        location: "",
+        links: [],
+        summary: "",
+        roles: [],
+        skills: ["SQL", "Reporting"],
+        education: [],
+        certifications: [],
+      },
+    });
+    const job = extractJobSpec({ text: "Role\nRequirements\n- SQL and reporting\n", id: "job.sql" });
+    expect(buildCoverage(withSql, job).entries[0]?.status).not.toBe("missing");
+  });
+
+  it("does not double-count a word and its stem", () => {
+    // Stemming used to emit both "migration" and "migrations", halving the match rate.
+    expect(statusFor("Experience leading migrations at scale")).not.toBe("missing");
+  });
+
+  it("matches a requirement to the job title itself", () => {
+    // The role title is real evidence, so a title requirement should not be missing.
+    expect(statusFor("Staff Software Engineer")).not.toBe("missing");
+  });
+
+  it("still refuses a skill the candidate does not have", () => {
+    expect(statusFor("Rust systems programming")).toBe("missing");
+    expect(statusFor("Experience with GraphQL federation")).toBe("missing");
+  });
+});
 
 describe("duration requirements", () => {
   it("computes experience years without double-counting concurrent roles", () => {

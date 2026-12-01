@@ -52,15 +52,17 @@ export default function CritiquePage() {
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [hasProfile, setHasProfile] = useState(true);
+  const [hasRoles, setHasRoles] = useState(true);
 
   const load = useCallback(async () => {
     try {
       const data = await api<{
         ok: boolean;
-        state: { critique?: CritiqueReport; profile?: unknown };
+        state: { critique?: CritiqueReport; profile?: { roles?: unknown[] } };
       }>("/api/workspace");
       setReport(data.state.critique ?? null);
       setHasProfile(Boolean(data.state.profile));
+      setHasRoles((data.state.profile?.roles?.length ?? 0) > 0);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -95,18 +97,38 @@ export default function CritiquePage() {
           title="Executive critique"
           description="A recruiter-eye review of your resume, scored on six concrete dimensions."
         />
-        <EmptyState
-          icon={<IconGauge size={18} />}
-          title="Import a resume to get your critique"
-          action={
-            <Link href="/import" className="button primary">
-              <IconArrowRight size={15} />
-              Start with your resume
-            </Link>
-          }
-        >
-          The critique needs something to read. Step 1 takes about a minute.
+        <EmptyState icon={<IconGauge size={18} />} title="Add your details to get a critique">
+          The critique needs roles and achievements to read. Import a resume, or type your history in.
         </EmptyState>
+        <div className="row mt-16" style={{ gap: 10 }}>
+          <Link href="/import" className="button primary">
+            <IconArrowRight size={15} />
+            Import a resume
+          </Link>
+          <Link href="/build" className="button secondary">
+            Build from scratch
+          </Link>
+        </div>
+      </>
+    );
+  }
+
+  if (loaded && hasProfile && !hasRoles) {
+    return (
+      <>
+        <PageHeader
+          step="Step 3 of 4"
+          title="Executive critique"
+          description="A recruiter-eye review of your resume, scored on six concrete dimensions."
+        />
+        <EmptyState icon={<IconGauge size={18} />} title="Your profile has no roles yet">
+          A critique scores your achievements, so it needs at least one role with a few bullet lines.
+        </EmptyState>
+        <div className="row mt-16" style={{ gap: 10 }}>
+          <Link href="/build" className="button primary">
+            Add your work history
+          </Link>
+        </div>
       </>
     );
   }

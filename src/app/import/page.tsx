@@ -11,6 +11,7 @@ import {
   IconClose,
   IconFile,
   IconInfo,
+  IconPencil,
   IconUpload,
 } from "@/components/icons";
 import { EmptyState, StepRail, type StepInfo } from "@/components/ui";
@@ -105,20 +106,14 @@ export default function ImportPage() {
                 <IconUpload size={16} />
                 Import your resume
               </button>
-              <a
-                className="button secondary large"
-                href="#text"
-                onClick={(event) => {
-                  event.preventDefault();
-                  document.getElementById("text")?.focus();
-                }}
-              >
-                Paste text instead
-              </a>
+              <Link className="button secondary large" href="/build">
+                <IconPencil size={16} />
+                No resume? Build one
+              </Link>
             </div>
             <p className="hero-note" style={{ marginTop: 14 }}>
               <IconInfo size={13} />
-              PDF, DOCX, TXT, or Markdown. Scanned images need to be pasted as text.
+              PDF, DOCX, TXT, or Markdown. Starting from nothing works too &mdash; or paste text below.
             </p>
           </div>
 

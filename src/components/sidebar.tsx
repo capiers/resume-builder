@@ -17,7 +17,7 @@ interface WorkspaceSnapshot {
 }
 
 const STEPS = [
-  { href: "/import", label: "Import resume", doneWhen: "profile" as const },
+  { href: "/import", label: "Import or build", doneWhen: "profile" as const },
   { href: "/profile", label: "Master profile", doneWhen: null },
   { href: "/critique", label: "Critique", doneWhen: "critique" as const },
   { href: "/tailor", label: "Target job", doneWhen: "resume" as const },
@@ -65,7 +65,8 @@ export function Sidebar() {
       <nav className="nav" aria-label="Workspace steps">
         <div className="nav-group-label">Your workspace</div>
         {STEPS.map((step, index) => {
-          const active = pathname === step.href;
+          // "Import or build" covers two routes, so /build highlights the same step.
+          const active = pathname === step.href || (step.href === "/import" && pathname === "/build");
           const done = Boolean(step.doneWhen && state[step.doneWhen]);
           return (
             <Link
