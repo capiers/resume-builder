@@ -69,6 +69,50 @@ job_fetcher_extractor -> coverage -> resume_tailor -> format_renderer -> final c
 | `artifact_check` | tailored resume + provenance map | `ArtifactCheck` (per-line provenance and ATS findings) |
 | `format_renderer` | tailored resume | Markdown, plain text, DOCX, PDF + layout lint |
 
+## Output formats and templates
+
+Four export formats, all produced from the same tailored resume:
+
+| Format | Notes |
+| --- | --- |
+| **PDF** | A4/Letter (`612×792`), embedded standard fonts, chosen template |
+| **DOCX** | Real Word file, single column, no tables or text boxes |
+| **Markdown** | Plain structure, for editing or version control |
+| **TXT** | Deliberately unformatted, for pasting into a web form |
+
+Four templates, selectable per build. All are **single-column and ATS-safe**; they differ in
+typography, heading treatment and spacing, never in which facts appear:
+
+| Template | Character |
+| --- | --- |
+| **Classic** | Traditional serif (Times/Georgia), ruled uppercase headings, left-aligned header |
+| **Modern** | Sans-serif, accent-coloured headings without a rule, roomier spacing |
+| **Executive** | Serif, centred header, title-case ruled headings, generous margins |
+| **Compact** | Sans-serif, tight spacing and smaller body text, to fit more on one page |
+
+A test asserts that switching template leaves the bullet text byte-identical, so a style change
+cannot silently drop content.
+
+## What can be left out of a finished resume
+
+Everything below is reported to the user, not hidden:
+
+- **Page budget.** A one-page resume carries at most 11 achievement lines; two pages carry 20. The
+  result records `omitted.bullets` and `omitted.totalBullets`, the UI shows "N of M lines shown", and
+  the notes say how many were left out for space. **Full CV omits nothing.** Nothing is ever silently
+  trimmed.
+- **Grounding rejections.** A line whose numbers or named tools are not traceable to the profile is
+  listed in `dropped` and shown in the Provenance tab. This is deliberate: those lines were fabricated
+  by the model.
+- **Model output limits.** If the model stops because it hit its token ceiling
+  (`finishReason === "length"`), the resume carries a note saying it may be incomplete, rather than
+  looking merely short.
+- **Coverage gaps.** Requirements with no supporting evidence appear in the Gaps tab and are never
+  padded into the body.
+
+Sections that are not tuned per job — **projects, awards and publications** — are carried through
+verbatim into all four formats. They used to be dropped entirely; that is fixed.
+
 All schemas are Zod-first in `src/lib/schemas/`:
 `CandidateProfile`, `OpenQuestion`, `JobPostingSpec`, `CoverageMatrix`, `CritiqueReport`, `TailoredResume`.
 
@@ -256,7 +300,7 @@ budgets, layout options, and DOCX/PDF byte validity.
 | Parser + profile + Q&A loop | Done |
 | Job URL pipeline + matching | Done |
 | Critic + tailor + renderer | Done |
-| Evaluation and guardrails | Done (147 tests) |
+| Evaluation and guardrails | Done (152 tests) |
 
 ## Deliberately not included yet
 
@@ -298,5 +342,6 @@ reference's address, a client's number in a bullet — is still removed. Deliber
 
 Verified on a real OpenRouter call: the outgoing body contained none of the name, email, phone or
 address, while `840ms` survived intact and the critique still score 70.
+
 
 

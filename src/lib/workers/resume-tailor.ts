@@ -3,6 +3,7 @@ import type { JobPostingSpec } from "../schemas/job";
 import type { CritiqueReport } from "../schemas/critique";
 import {
   TailoredResumeSchema,
+  type ResumeStyle,
   type TailoredResume,
   type TailoredBullet,
   type ProvenanceMapEntry,
@@ -13,6 +14,7 @@ import { rangeToLabel } from "../ingest/text";
 export interface TailorOptions {
   targetLength: "one_page" | "two_page" | "full_cv";
   layout: "chronological" | "skills_highlighted";
+  style: ResumeStyle;
 }
 
 const BULLET_BUDGET: Record<TailorOptions["targetLength"], number> = {
@@ -278,6 +280,7 @@ export function tailorResume(input: {
   const options: TailorOptions = {
     targetLength: input.options?.targetLength ?? "one_page",
     layout: input.options?.layout ?? "chronological",
+    style: input.options?.style ?? "classic",
   };
   const notes: string[] = [];
   const dropped: string[] = [];
@@ -295,9 +298,16 @@ export function tailorResume(input: {
   const budget = BULLET_BUDGET[options.targetLength];
   const chosen: Array<{ role: Role; bullets: Array<{ text: string; provenanceIds: string[]; requirementIds: string[]; sourceBulletId: string }> }> = [];
   let used = 0;
+  // Everything the page budget leaves out is recorded, so a shorter resume never silently
+  // discards an achievement the user cannot see went missing.
+  const omittedBullets: string[] = [];
 
   for (const role of ordered) {
-    if (used >= budget) break;
+    const allBullets = role.bullets;
+    if (used >= budget) {
+      omittedBullets.push(...allBullets.map((b) => b.text));
+      continue;
+    }
     const scored = role.bullets
       .map((b) => ({ bullet: b, ...scoreBulletRelevance(b.text, job) }))
       .sort((a, b) => b.score - a.score);
@@ -306,10 +316,15 @@ export function tailorResume(input: {
     if (!byRelevanceWithinRole) {
       scored.sort((a, b) => a.bullet.id.localeCompare(b.bullet.id, undefined, { numeric: true }));
     }
-    const keep = scored.slice(0, Math.min(scored.length, Math.max(2, Math.ceil(budget / Math.max(ordered.length, 1)))));
+    const perRoleCap = Math.max(2, Math.ceil(budget / Math.max(ordered.length, 1)));
+    const keep = scored.slice(0, Math.min(scored.length, perRoleCap));
+    for (const skipped of scored.slice(keep.length)) omittedBullets.push(skipped.bullet.text);
     const kept: Array<{ text: string; provenanceIds: string[]; requirementIds: string[]; sourceBulletId: string }> = [];
     for (const { bullet, requirementIds } of keep) {
-      if (used >= budget) break;
+      if (used >= budget) {
+        omittedBullets.push(bullet.text);
+        continue;
+      }
       const quotes = bullet.provenanceIds
         .map((id) => provById.get(id)?.quote ?? "")
         .filter(Boolean);
@@ -424,8 +439,11 @@ export function tailorResume(input: {
       `${dropped.length} line(s) were excluded by the grounding guard because they carried numbers not traceable to your profile.`,
     );
   }
-  if (options.targetLength === "one_page" && used > 0 && used >= budget) {
-    notes.push(`Trimmed to ${budget} bullets to stay within a one-page budget.`);
+  if (options.targetLength !== "full_cv" && omittedBullets.length > 0) {
+    const total = profile.roles.reduce((n, r) => n + r.bullets.length, 0);
+    notes.push(
+      `This ${options.targetLength === "one_page" ? "one-page" : "two-page"} resume carries ${used} of ${total} achievement lines. ${omittedBullets.length} were left out for space; choose a longer length to include them.`,
+    );
   }
 
   const provenanceMap: ProvenanceMapEntry[] = [
@@ -476,6 +494,22 @@ export function tailorResume(input: {
     skillProvenance,
     education: profile.education.map((e) => `${e.credential}${e.institution ? `, ${e.institution}` : ""}`),
     certifications: profile.certifications.map((c) => c.name),
+    style: options.style,
+    // Projects, awards and publications are not tuned per job, but omitting them would
+    // quietly drop things the candidate wrote.
+    extras: {
+      projects: profile.projects.map((p) =>
+        [p.name, p.description].filter(Boolean).join(" — "),
+      ),
+      awards: profile.awards,
+      publications: profile.publications,
+    },
+    omitted: {
+      bullets: omittedBullets.length,
+      roles: Math.max(0, profile.roles.length - roles.length),
+      totalBullets: profile.roles.reduce((n, r) => n + r.bullets.length, 0),
+      totalRoles: profile.roles.length,
+    },
     coverage,
     gaps,
     notes,

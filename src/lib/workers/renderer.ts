@@ -1,4 +1,5 @@
 import type { TailoredResume } from "../schemas/tailored";
+import { ACCENT, INK, MUTED, styleFor } from "./resume-styles";
 
 export interface LayoutLint {
   warnings: string[];
@@ -76,6 +77,21 @@ export function renderMarkdown(resume: TailoredResume, options: { includeGaps?: 
     for (const cert of resume.certifications) out.push(`- ${cert}`);
     out.push("");
   }
+  if (resume.extras.projects.length) {
+    out.push("## Projects", "");
+    for (const project of resume.extras.projects) out.push(`- ${project}`);
+    out.push("");
+  }
+  if (resume.extras.awards.length) {
+    out.push("## Awards", "");
+    for (const award of resume.extras.awards) out.push(`- ${award}`);
+    out.push("");
+  }
+  if (resume.extras.publications.length) {
+    out.push("## Publications", "");
+    for (const pub of resume.extras.publications) out.push(`- ${pub}`);
+    out.push("");
+  }
 
   if (options.includeGaps && resume.gaps.length) {
     out.push("## Coverage gaps (not included in the resume)", "");
@@ -126,137 +142,240 @@ export function renderPlainText(resume: TailoredResume): string {
     for (const cert of resume.certifications) out.push(`- ${cert}`);
     out.push("");
   }
+  if (resume.extras.projects.length) {
+    section("Projects");
+    for (const project of resume.extras.projects) out.push(`- ${project}`);
+    out.push("");
+  }
+  if (resume.extras.awards.length) {
+    section("Awards");
+    for (const award of resume.extras.awards) out.push(`- ${award}`);
+    out.push("");
+  }
+  if (resume.extras.publications.length) {
+    section("Publications");
+    for (const pub of resume.extras.publications) out.push(`- ${pub}`);
+    out.push("");
+  }
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
 }
 
-/** DOCX via the `docx` package: single-column, no tables or text boxes (ATS-safe). */
+/** DOCX: one template-driven single-column layout. No tables or text boxes (ATS-safe). */
 export async function renderDocx(resume: TailoredResume): Promise<Buffer> {
-  const { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType } = await import("docx");
+  const { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType, BorderStyle } = await import("docx");
+  const spec = styleFor(resume.style);
+  const serif = spec.font === "serif" ? "Georgia" : "Calibri";
   const children: InstanceType<typeof Paragraph>[] = [];
+  const align = spec.centeredHeader ? AlignmentType.CENTER : AlignmentType.LEFT;
 
   children.push(
     new Paragraph({
-      alignment: AlignmentType.CENTER,
-      children: [new TextRun({ text: resume.identity.name || "Candidate", bold: true, size: 32 })],
+      alignment: align,
+      spacing: { after: 40 },
+      children: [
+        new TextRun({ text: resume.identity.name || "Candidate", bold: true, size: spec.nameSize, font: serif }),
+      ],
     }),
   );
   if (resume.identity.headline) {
     children.push(
       new Paragraph({
-        alignment: AlignmentType.CENTER,
-        children: [new TextRun({ text: resume.identity.headline, size: 22 })],
+        alignment: align,
+        spacing: { after: 20 },
+        children: [new TextRun({ text: resume.identity.headline, size: spec.headlineSize, font: serif, color: "4A4D59" })],
       }),
     );
   }
   const contact = contactLine(resume);
   if (contact) {
     children.push(
-      new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: contact, size: 18 })] }),
+      new Paragraph({
+        alignment: align,
+        children: [new TextRun({ text: contact, size: spec.contactSize, font: serif, color: "4A4D59" })],
+      }),
     );
   }
 
   const heading = (text: string) =>
     new Paragraph({
       heading: HeadingLevel.HEADING_2,
-      spacing: { before: 240, after: 80 },
-      children: [new TextRun({ text: text.toUpperCase(), bold: true, size: 22 })],
+      spacing: { before: spec.spaceBeforeSection, after: spec.spaceAfterSection },
+      border: spec.sectionRule
+        ? { bottom: { style: BorderStyle.SINGLE, size: 6, color: spec.accentHeadings ? "3C2BD9" : "12131A", space: 2 } }
+        : undefined,
+      children: [
+        new TextRun({
+          text: spec.headingTransform === "upper" ? text.toUpperCase() : text,
+          bold: true,
+          size: spec.sectionSize,
+          font: serif,
+          color: spec.accentHeadings ? "2A1EA8" : "12131A",
+        }),
+      ],
+    });
+
+  const body = (text: string, options: { bold?: boolean; italics?: boolean; bullet?: boolean } = {}) =>
+    new Paragraph({
+      bullet: options.bullet ? { level: 0 } : undefined,
+      spacing: { after: spec.lineGap >= 0 ? 20 : 0, line: 240 },
+      children: [new TextRun({ text, bold: options.bold, italics: options.italics, size: spec.bodySize, font: serif })],
     });
 
   if (resume.summary.text) {
-    children.push(heading("Summary"), new Paragraph({ children: [new TextRun(resume.summary.text)] }));
+    children.push(heading("Summary"), body(resume.summary.text));
   }
   if (resume.skills.length) {
-    children.push(heading("Skills"), new Paragraph({ children: [new TextRun(resume.skills.join(", "))] }));
+    children.push(heading("Skills"), body(resume.skills.join(", ")));
   }
   if (resume.roles.length) {
     children.push(heading("Experience"));
     for (const role of resume.roles) {
       children.push(
         new Paragraph({
-          spacing: { before: 120 },
+          spacing: { before: 140, after: 0 },
           children: [
-            new TextRun({ text: role.title, bold: true }),
-            new TextRun({ text: role.organization ? ` - ${role.organization}` : "" }),
+            new TextRun({ text: role.title, bold: true, size: spec.bodySize, font: serif }),
+            new TextRun({ text: role.organization ? ` — ${role.organization}` : "", size: spec.bodySize, font: serif }),
           ],
         }),
       );
-      const meta = [role.dates, role.location].filter(Boolean).join(" | ");
-      if (meta) children.push(new Paragraph({ children: [new TextRun({ text: meta, italics: true })] }));
-      for (const bullet of role.bullets) {
-        children.push(new Paragraph({ text: bullet.text, bullet: { level: 0 } }));
-      }
+      const meta = [role.dates, role.location].filter(Boolean).join("  ·  ");
+      if (meta) children.push(body(meta, { italics: true }));
+      for (const bullet of role.bullets) children.push(body(bullet.text, { bullet: true }));
     }
+  }
+  if (resume.extras.projects.length) {
+    children.push(heading("Projects"));
+    for (const project of resume.extras.projects) children.push(body(project, { bullet: true }));
   }
   if (resume.education.length) {
     children.push(heading("Education"));
-    for (const edu of resume.education) children.push(new Paragraph({ text: edu, bullet: { level: 0 } }));
+    for (const edu of resume.education) children.push(body(edu, { bullet: true }));
   }
   if (resume.certifications.length) {
     children.push(heading("Certifications"));
-    for (const cert of resume.certifications) children.push(new Paragraph({ text: cert, bullet: { level: 0 } }));
+    for (const cert of resume.certifications) children.push(body(cert, { bullet: true }));
+  }
+  if (resume.extras.awards.length) {
+    children.push(heading("Awards"));
+    for (const award of resume.extras.awards) children.push(body(award, { bullet: true }));
+  }
+  if (resume.extras.publications.length) {
+    children.push(heading("Publications"));
+    for (const pub of resume.extras.publications) children.push(body(pub, { bullet: true }));
   }
 
-  const doc = new Document({ sections: [{ properties: {}, children }] });
+  const doc = new Document({
+    sections: [
+      {
+        properties: {
+          page: { margin: { top: spec.margin * 20, bottom: spec.margin * 20, left: spec.margin * 20, right: spec.margin * 20 } },
+        },
+        children,
+      },
+    ],
+  });
   return Packer.toBuffer(doc);
 }
 
-/** PDF via pdf-lib with a standard font and single column. */
+/** PDF via pdf-lib: template-driven, single column, embedded standard fonts. */
 export async function renderPdf(resume: TailoredResume): Promise<Uint8Array> {
   const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
   const doc = await PDFDocument.create();
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const spec = styleFor(resume.style);
+  const font =
+    spec.font === "serif"
+      ? await doc.embedFont(StandardFonts.TimesRoman)
+      : await doc.embedFont(StandardFonts.Helvetica);
+  const bold =
+    spec.font === "serif"
+      ? await doc.embedFont(StandardFonts.TimesRomanBold)
+      : await doc.embedFont(StandardFonts.HelveticaBold);
+  const inkColor = rgb(INK.r, INK.g, INK.b);
+  const mutedColor = rgb(MUTED.r, MUTED.g, MUTED.b);
+  const accentColor = rgb(ACCENT.r, ACCENT.g, ACCENT.b);
 
   const pageWidth = 612;
   const pageHeight = 792;
-  const margin = 54;
+  const margin = spec.margin;
   const maxWidth = pageWidth - margin * 2;
 
   let page = doc.addPage([pageWidth, pageHeight]);
   let y = pageHeight - margin;
 
-  const write = (text: string, opts: { size?: number; useBold?: boolean; indent?: number; gap?: number } = {}) => {
-    const size = opts.size ?? 10;
+  const write = (
+    text: string,
+    opts: { size?: number; useBold?: boolean; indent?: number; gap?: number; color?: typeof inkColor; center?: boolean } = {},
+  ) => {
+    const size = opts.size ?? spec.bodySize / 2;
     const f = opts.useBold ? bold : font;
     const indent = opts.indent ?? 0;
-    const words = text.split(/\s+/);
-    let line = "";
-    const flush = () => {
+    const words = text.split(/\s+/).filter(Boolean);
+
+    const drawLine = (line: string) => {
       if (!line) return;
       if (y < margin + size) {
         page = doc.addPage([pageWidth, pageHeight]);
         y = pageHeight - margin;
       }
-      page.drawText(line, { x: margin + indent, y, size, font: f, color: rgb(0.1, 0.1, 0.1) });
-      y -= size + 3;
-      line = "";
+      const width = f.widthOfTextAtSize(line, size);
+      const x = opts.center ? Math.max(margin, (pageWidth - width) / 2) : margin + indent;
+      page.drawText(line, { x, y, size, font: f, color: opts.color ?? inkColor });
+      y -= size + 3 + Math.max(-1, spec.lineGap / 2);
     };
+
+    let line = "";
     for (const word of words) {
       const candidate = line ? `${line} ${word}` : word;
-      const width = f.widthOfTextAtSize(candidate, size);
-      if (width > maxWidth - indent) {
-        flush();
+      if (f.widthOfTextAtSize(candidate, size) > maxWidth - indent) {
+        drawLine(line);
         line = word;
       } else {
         line = candidate;
       }
     }
-    flush();
+    drawLine(line);
     y -= opts.gap ?? 0;
   };
 
-  write(resume.identity.name || "Candidate", { size: 18, useBold: true, gap: 2 });
-  if (resume.identity.headline) write(resume.identity.headline, { size: 11, gap: 2 });
+  const centered = spec.centeredHeader;
+  write(resume.identity.name || "Candidate", { size: spec.nameSize / 2, useBold: true, gap: 2, center: centered });
+  if (resume.identity.headline) {
+    write(resume.identity.headline, { size: spec.headlineSize / 2, gap: 2, color: mutedColor, center: centered });
+  }
   const contact = contactLine(resume);
-  if (contact) write(contact, { size: 9, gap: 8 });
+  if (contact) write(contact, { size: spec.contactSize / 2, gap: 8, color: mutedColor, center: centered });
 
   const section = (title: string) => {
     if (y < margin + 40) {
       page = doc.addPage([pageWidth, pageHeight]);
       y = pageHeight - margin;
     }
-    y -= 4;
-    write(title.toUpperCase(), { size: 11, useBold: true, gap: 4 });
+    y -= spec.spaceAfterSection / 6;
+    const label = spec.headingTransform === "upper" ? title.toUpperCase() : title;
+    write(label, {
+      size: spec.sectionSize / 2,
+      useBold: true,
+      gap: spec.spaceAfterSection / 10,
+      color: spec.accentHeadings ? accentColor : inkColor,
+    });
+    if (spec.sectionRule) {
+      // A hairline rule under the heading, the one visual flourish every template keeps.
+      const lineY = y + spec.sectionSize / 2 - 1;
+      page.drawLine({
+        start: { x: margin, y: lineY },
+        end: { x: pageWidth - margin, y: lineY },
+        thickness: 0.8,
+        color: spec.accentHeadings ? accentColor : inkColor,
+      });
+      y -= 4;
+    }
+  };
+
+  const listSection = (title: string, items: string[]) => {
+    if (!items.length) return;
+    section(title);
+    for (const item of items) write(`•  ${item}`, { indent: 8 });
   };
 
   if (resume.summary.text) {
@@ -270,21 +389,18 @@ export async function renderPdf(resume: TailoredResume): Promise<Uint8Array> {
   if (resume.roles.length) {
     section("Experience");
     for (const role of resume.roles) {
-      write([role.title, role.organization].filter(Boolean).join(" - "), { size: 11, useBold: true });
-      const meta = [role.dates, role.location].filter(Boolean).join(" | ");
-      if (meta) write(meta, { size: 9 });
-      for (const bullet of role.bullets) write(`- ${bullet.text}`, { indent: 10, gap: 1 });
+      write([role.title, role.organization].filter(Boolean).join(" — "), { size: spec.bodySize / 2, useBold: true });
+      const meta = [role.dates, role.location].filter(Boolean).join("  ·  ");
+      if (meta) write(meta, { size: spec.contactSize / 2, color: mutedColor });
+      for (const bullet of role.bullets) write(`•  ${bullet.text}`, { indent: 8, gap: 1 });
       y -= 4;
     }
   }
-  if (resume.education.length) {
-    section("Education");
-    for (const edu of resume.education) write(edu, { indent: 0 });
-  }
-  if (resume.certifications.length) {
-    section("Certifications");
-    for (const cert of resume.certifications) write(cert);
-  }
+  listSection("Projects", resume.extras.projects);
+  listSection("Education", resume.education);
+  listSection("Certifications", resume.certifications);
+  listSection("Awards", resume.extras.awards);
+  listSection("Publications", resume.extras.publications);
 
   return doc.save();
 }
