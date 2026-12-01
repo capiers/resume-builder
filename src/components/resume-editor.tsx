@@ -1,9 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { ResumeSectionKey } from "@/lib/schemas/tailored";
+import type { ResumeSectionKey, TailoredResume } from "@/lib/schemas/tailored";
 import { SECTION_TITLES } from "@/lib/schemas/tailored";
 import type { ResumeEditDraft } from "@/lib/workers/resume-editor";
+import { planResume } from "@/lib/workers/render-plan";
 
 
 /**
@@ -27,6 +28,8 @@ const INLINE_HINT: Partial<Record<ResumeSectionKey, string>> = {
 };
 
 const DENSITY_LABEL = { tight: "Tight", normal: "Normal", airy: "Airy" } as const;
+
+const EMPTY_IDENTITY = { name: "", headline: "", email: "", phone: "", location: "", links: [] as string[] };
 
 const ALL_SECTIONS = [
   "summary",
@@ -124,28 +127,49 @@ export function ResumeEditor({
   }
 
   const titleFor = (key: string): string => {
+    // Accept the plan's "custom:<id>" form as well as a bare id.
+    const id = key.startsWith("custom:") ? key.slice("custom:".length) : key;
     const override = draft.sectionTitles[key];
     if (override && override.trim()) return override.trim();
-    const custom = draft.customSections.find((section) => section.id === key);
+    const custom = draft.customSections.find((section) => section.id === id);
     if (custom) return custom.title || "Section";
-    return SECTION_TITLES[key as ResumeSectionKey] ?? key;
+    return SECTION_TITLES[id as ResumeSectionKey] ?? id;
   };
 
-  // Which sections hold content but are currently hidden. This mirrors the plan's own rule
-  // rather than inventing a second one, so the editor and the export agree.
+  // Which sections hold content but are currently hidden. Derived from the same plan the
+  // exporters use, so the editor cannot disagree with what will actually print — including
+  // custom sections, which a second hand-written rule here used to miss.
   const hiddenKeys = useMemo(() => {
-    const counts: Record<string, boolean> = {
-      summary: Boolean(draft.summary.trim()),
-      experience: draft.roles.some((role) => role.bullets.length > 0 || role.title || role.organization),
-      skills: draft.skills.length > 0,
-      education: draft.education.length > 0,
-      certifications: draft.certifications.length > 0,
-      projects: draft.extras.projects.length > 0,
-      awards: draft.extras.awards.length > 0,
-      publications: draft.extras.publications.length > 0,
-      languages: draft.extras.languages.length > 0,
-    };
-    return ALL_SECTIONS.filter((key) => counts[key] && !draft.sectionOrder.includes(key));
+    const preview = {
+      identity: { ...EMPTY_IDENTITY, name: draft.identity.name, headline: draft.identity.headline },
+      summary: { text: draft.summary, provenanceIds: [] },
+      skills: draft.skills,
+      education: draft.education,
+      certifications: draft.certifications,
+      roles: draft.roles.map((role, roleIndex) => ({
+        sourceRoleId: role.sourceRoleId,
+        title: role.title,
+        organization: role.organization,
+        location: role.location || undefined,
+        dates: role.dates || undefined,
+        relevance: 1,
+        provenanceIds: [],
+        edited: true,
+        bullets: role.bullets.map((bullet, index) => ({
+          id: bullet.id ?? `${role.sourceRoleId}.draft${roleIndex}.${index}`,
+          text: bullet.text,
+          sourceBulletIds: [bullet.id ?? "draft"],
+          provenanceIds: ["draft"],
+          requirementIds: [],
+          edited: true,
+        })),
+      })),
+      extras: { ...draft.extras },
+      sectionOrder: draft.sectionOrder,
+      customSections: draft.customSections.map((section) => ({ ...section, items: section.items.filter(Boolean) })),
+      sectionTitles: draft.sectionTitles,
+    } as unknown as TailoredResume;
+    return planResume(preview).hidden;
   }, [draft]);
 
   function addCustomSection() {
@@ -513,7 +537,8 @@ export function ResumeEditor({
                       className="button secondary small"
                       onClick={() => update({ sectionOrder: [...draft.sectionOrder, key] })}
                     >
-                      + {SECTION_TITLES[key]}
+                      {/* A hidden custom section is keyed "custom:<id>"; show its real title. */}
+                      + {titleFor(key.startsWith("custom:") ? key.slice("custom:".length) : key)}
                     </button>
                   ))}
                 </div>
