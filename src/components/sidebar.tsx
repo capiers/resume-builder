@@ -85,12 +85,21 @@ export function Sidebar() {
         })}
       </nav>
 
+
       <div className="side-card">
         <div className="side-card-title">
           <IconLock size={13} />
-          Private by default
+          Stays on this machine
         </div>
-        <p>Your files and profile stay on this machine. Nothing is sent to a model service.</p>
+        <p>
+          Files, your profile, and exports never leave it. Only the text of a resume or job posting is sent
+          to the model, and only when you ask for critique or tailoring.
+        </p>
+        <p style={{ marginTop: 6 }}>
+          <Link href="/settings" className="small">
+            {pathname === "/settings" ? "AI settings" : "AI settings"}
+          </Link>
+        </p>
       </div>
 
       <div className="side-card" style={{ marginTop: 0 }}>

@@ -32,6 +32,7 @@ export function critiqueResume(input: {
   const findings: CritiqueFinding[] = [];
   const rewrites: RewriteSuggestion[] = [];
   const gapAlerts: string[] = [];
+  const strengths: string[] = [];
   let findingN = 0;
   const addFinding = (f: Omit<CritiqueFinding, "id">) => {
     findingN += 1;
@@ -201,6 +202,30 @@ export function critiqueResume(input: {
     }
   }
 
+  // ---- what already works -------------------------------------------------
+  // A critique that only lists faults is discouraging and easy to ignore, so the
+  // deterministic pass records the things it can actually verify.
+  if (withMetrics.length > 0) {
+    strengths.push(
+      `${withMetrics.length} line${withMetrics.length === 1 ? "" : "s"} already carry a quantified outcome.`,
+    );
+  }
+  if (strong.length > 0) {
+    strengths.push(`${strong.length} line${strong.length === 1 ? "" : "s"} open with a strong action verb.`);
+  }
+  if (profile.identity.email && profile.identity.phone) {
+    strengths.push("Contact details are complete, so ATS parsers will read the header cleanly.");
+  }
+  if (profile.skills.length > 0) {
+    strengths.push(`A skills section lists ${profile.skills.length} terms for keyword matching.`);
+  }
+  if (profile.education.length > 0) {
+    strengths.push("Education is present and dated.");
+  }
+  if (orphanBullets.length === 0 && allBullets.length > 0) {
+    strengths.push("Every claim traces to a source, so the resume is fully grounded.");
+  }
+
   const scores = {
     clarity: clamp(clarity),
     impactDensity: clamp(impactDensity),
@@ -209,8 +234,7 @@ export function critiqueResume(input: {
     atsReadiness,
     grounding,
     overall: 0,
-  };
-  scores.overall = clamp(
+  };  scores.overall = clamp(
     scores.clarity * 0.2 +
       scores.impactDensity * 0.25 +
       scores.specificity * 0.15 +
@@ -227,7 +251,9 @@ export function critiqueResume(input: {
   return CritiqueReportSchema.parse({
     id: `critique.${input.now ?? Date.now()}`,
     createdAt: input.now ?? new Date().toISOString(),
+    source: "deterministic",
     scores,
+    strengths,
     findings: sorted,
     rewrites,
     gapAlerts: [...new Set(gapAlerts)],

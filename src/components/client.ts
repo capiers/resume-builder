@@ -10,11 +10,14 @@ export interface FieldIssue {
 
 export class ApiError extends Error {
   readonly issues: FieldIssue[];
+  /** A concrete next step supplied by the server, for example how to fix a missing key. */
+  readonly hint?: string;
 
-  constructor(message: string, issues: FieldIssue[] = []) {
+  constructor(message: string, issues: FieldIssue[] = [], hint?: string) {
     super(message);
     this.name = "ApiError";
     this.issues = issues;
+    this.hint = hint;
   }
 }
 
@@ -40,6 +43,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(
       [err.error, err.hint].filter(Boolean).join(" ") || `Request failed (${response.status}).`,
       Array.isArray(err.issues) ? err.issues : [],
+      err.hint,
     );
   }
   return data as T;

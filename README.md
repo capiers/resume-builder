@@ -72,8 +72,73 @@ job_fetcher_extractor -> coverage -> resume_tailor -> format_renderer -> final c
 All schemas are Zod-first in `src/lib/schemas/`:
 `CandidateProfile`, `OpenQuestion`, `JobPostingSpec`, `CoverageMatrix`, `CritiqueReport`, `TailoredResume`.
 
-Every extraction is deterministic and local. No model calls are made, so results are reproducible and
-no career data leaves the machine.
+Extraction, provenance, guarding and export are deterministic and local. The reasoning steps —
+interview questions, job analysis, critique and tailoring — call a large language model through
+OpenRouter, so **the text of the resume or job posting is sent to that provider** when you ask for
+those steps. Files, the stored workspace, and anything you do not run through a reasoning step never
+leave the machine. See *AI layer* below, including how to run without a model.
+
+## AI layer
+
+Four stages use a model; everything else is deterministic:
+
+| Stage | Uses a model for |
+| --- | --- |
+| `interview_questioner` | Questions about the specific ambiguity in your history |
+| `job_url_analyzer` | Separating must-haves from nice-to-haves, seniority, implied signals |
+| `resume_critic` | Positioning, impact and level judgement from a hiring-manager perspective |
+| `resume_tailor` | Rephrasing and prioritising bullets for one posting |
+
+### Keys
+
+Keys are read at call time from `C:\Users\Craig\Documents\AI APIKeys\provider-keys.json` (override with
+`PROVIDER_KEYS_PATH`). Nothing is copied into `.env` files, the workspace store, or build output. The
+file is cached against its mtime, so **editing a key takes effect on the next request without a
+restart**. The resolver accepts a flat map (`{"openrouter": "…"}`), `OPENROUTER_API_KEY`-style names,
+nested provider maps, and `{"openrouter": {"apiKey": "…"}}`.
+
+Only a masked form (`sk-or-…cc7b`) is ever displayed, and upstream error text is passed through
+`redact()` before it reaches a log or a response.
+
+### Models
+
+Default: OpenRouter `deepseek/deepseek-v4.1-flash-1017`. Per-stage overrides need no code change:
+
+```bash
+RESUME_AI_MODEL_RESUME_TAILOR=anthropic/claude-sonnet-4.5   # one stage
+RESUME_AI_MODEL=deepseek/deepseek-chat                       # every stage
+RESUME_AI_PROVIDER=openai                                    # switch provider explicitly
+```
+
+On OpenRouter, ids legitimately contain a slash, so a vendor prefix in the model id is preserved
+rather than treated as a provider switch. `/settings` shows the resolved routing table, which
+providers have keys, and recent token/latency/cost totals per run.
+
+### Failure behaviour
+
+There is no silent fallback to keyword matching. If the key is missing, the provider rejects it, the
+call times out, or the output fails its schema, the route returns a 502 naming the stage and the next
+step, and the UI says so. The deterministic pipeline is available only when explicitly requested
+(`useDeterministic` on the critique and tailor routes, `?deterministic=1` on the interview).
+
+### What the model may not do
+
+`assertGrounded` runs over everything it writes:
+
+- every generated line must trace to a quote from the resume or a typed answer;
+- numbers are compared **value and unit**, so 840ms cannot become 840 days and 6 engineers cannot
+  become 6 million customers;
+- a named tool, vendor or credential must already exist somewhere in the profile, so a posting asking
+  for Rust cannot put Rust in your resume.
+
+Tailoring is deliberately allowed to **rephrase**, because that is the point of it — so the tailor
+guard judges facts rather than wording, and a second `verifyArtifact` pass re-checks the finished
+document. Rejected lines are reported, never quietly dropped. When the model's rewrite fails entirely,
+the deterministic tailor rebuilds from the candidate's own words and the UI says that is what
+happened.
+
+No extraction is deterministic-and-model-free any more, but every fact the model proposes is still
+schema-validated and provenance-checked before it is stored.
 
 ## Running it
 
@@ -191,7 +256,7 @@ budgets, layout options, and DOCX/PDF byte validity.
 | Parser + profile + Q&A loop | Done |
 | Job URL pipeline + matching | Done |
 | Critic + tailor + renderer | Done |
-| Evaluation and guardrails | Done (80 tests) |
+| Evaluation and guardrails | Done (121 tests) |
 
 ## Deliberately not included yet
 
@@ -206,6 +271,11 @@ pretend to offer them:
 
 **Redaction** exists as a real but narrow feature: `POST /api/workspace {redact: true}` returns a
 copy of the workspace with name, email, phone, location, and links replaced, leaving the stored
-workspace untouched. It is not applied automatically to any outbound call, because this build makes
-no outbound model calls at all. If cloud model calls are added later, redaction must be wired into
-that path before it ships.
+workspace untouched.
+
+**Known limitation:** reasoning steps now send resume and job text to the model provider, and
+redaction is **not** yet applied to that outbound payload. The model needs the actual achievements and
+numbers to critique or rewrite them, so redacting bodies wholesale would defeat the purpose — but a
+contact-detail redaction pass before the request would be a sensible safeguard and is not implemented.
+Treat this app as sending your resume text to whichever provider you configure.
+

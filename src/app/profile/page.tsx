@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { api } from "@/components/client";
+import { api, ApiError } from "@/components/client";
 import {
   IconAlert,
   IconArrowRight,
@@ -10,6 +10,7 @@ import {
   IconGauge,
   IconInfo,
   IconPencil,
+  IconSparkles,
   IconUpload,
   IconUser,
 } from "@/components/icons";
@@ -21,6 +22,8 @@ interface InterviewResponse {
   ok: boolean;
   profile: CandidateProfile;
   questions: OpenQuestion[];
+  /** Which generator produced the questions, so AI output is never implied falsely. */
+  source?: "llm" | "deterministic";
 }
 
 /** Plain-language labels for the question categories. */
@@ -64,18 +67,38 @@ export default function ProfilePage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reachable, setReachable] = useState(true);
+  const [questionSource, setQuestionSource] = useState<"llm" | "deterministic" | null>(null);
+  const [questionsBusy, setQuestionsBusy] = useState(false);
+  const [questionsError, setQuestionsError] = useState<string | null>(null);
 
+  /** Load the profile cheaply; question generation is a separate, explicit action. */
   const load = useCallback(async () => {
     try {
-      const data = await api<InterviewResponse>("/api/interview");
+      const data = await api<InterviewResponse>("/api/interview?deterministic=1");
       setProfile(data.profile);
       setQuestions(data.questions);
+      setQuestionSource("deterministic");
     } catch (err) {
       const message = (err as Error).message;
       if (/no profile/i.test(message)) setReachable(false);
       else setError(message);
     } finally {
       setLoading(false);
+    }
+  }, []);
+
+  const refreshQuestions = useCallback(async () => {
+    setQuestionsBusy(true);
+    setQuestionsError(null);
+    try {
+      const data = await api<InterviewResponse>("/api/interview");
+      setQuestions(data.questions);
+      setQuestionSource(data.source ?? "llm");
+    } catch (err) {
+      setQuestionsError((err as Error).message);
+      if (err instanceof ApiError && err.hint) setQuestionsError(`${err.message} ${err.hint}`);
+    } finally {
+      setQuestionsBusy(false);
     }
   }, []);
 
@@ -222,9 +245,45 @@ export default function ProfilePage() {
               <IconUser size={15} />
               Make your resume compelling
             </span>
-            {questions.length > 0 && <span className="badge accent">{questions.length} to answer</span>}
+            <span className="row" style={{ gap: 6 }}>
+              {questionSource === "llm" && (
+                <span className="badge accent" title="Written by the reasoning model for your history">
+                  AI questions
+                </span>
+              )}
+              {questions.length > 0 && <span className="badge neutral">{questions.length} to answer</span>}
+            </span>
           </div>
           <div className="card-body">
+            {questionsError && (
+              <div className="alert bad mb-16" role="alert">
+                {questionsError}
+              </div>
+            )}
+
+            {questionSource !== "llm" && (
+              <div
+                className="row row-between panel mb-16"
+                style={{ gap: 12 }}
+              >
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>Get questions written for your history</div>
+                  <p className="hint" style={{ marginTop: 2 }}>
+                    The model reads your roles and asks about the specific gaps it finds, instead of
+                    generic prompts.
+                  </p>
+                </div>
+                <button
+                  className="button primary small"
+                  onClick={refreshQuestions}
+                  disabled={questionsBusy}
+                >
+                  {questionsBusy ? <span className="spin" /> : <IconSparkles size={14} />}
+                  {questionsBusy ? "Thinking" : "Ask the AI"}
+                </button>
+              </div>
+            )}
+
             {questions.length === 0 ? (
               <div className="alert good">
                 <strong style={{ display: "flex", alignItems: "center", gap: 6 }}>

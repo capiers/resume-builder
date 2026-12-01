@@ -33,6 +33,8 @@ interface TailorResponse {
   lint: { warnings: string[]; pageEstimate: number; lineCount: number };
   /** Absent when the result was restored from a saved workspace rather than just built. */
   verification?: { ok: boolean; findings: VerificationFinding[]; checkedLines: number };
+  /** True when the model's output was rejected and the deterministic tailor rebuilt it. */
+  usedFallback?: boolean;
   markdown: string;
 }
 
@@ -576,6 +578,17 @@ export default function TailorPage() {
                           </li>
                         ))}
                       </ul>
+                    </div>
+                  )}
+
+                  {result.usedFallback && (
+                    <div className="alert warn mt-16">
+                      <strong>The model&apos;s rewrite was rejected by the grounding check.</strong>
+                      <p style={{ marginTop: 4 }}>
+                        Every line it produced introduced something that could not be traced to your
+                        profile, so this version was rebuilt from your own wording instead. Nothing was
+                        invented to fill the gap.
+                      </p>
                     </div>
                   )}
 

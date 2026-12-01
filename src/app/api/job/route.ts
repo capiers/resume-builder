@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
-import { extractJobSpec, fetchJobUrl } from "@/lib/workers/job-fetcher";
+import { fetchJobUrl } from "@/lib/workers/job-fetcher";
+import { analyzeJobWithModel } from "@/lib/workers/ai-job-analyzer";
 import { buildCoverage } from "@/lib/workers/coverage";
 import { loadWorkspace, saveWorkspace } from "@/lib/store/workspace";
 import { PipelineRecorder } from "@/lib/pipeline/state";
+import { aiErrorResponse } from "@/lib/api/ai-errors";
+import { modelFor } from "@/lib/ai/models";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 export async function POST(request: Request): Promise<Response> {
   const workspaceId = request.headers.get("x-workspace-id") ?? "default";
@@ -18,6 +21,7 @@ export async function POST(request: Request): Promise<Response> {
     const diagnostics: string[] = [];
 
     if (!text && sourceUrl) {
+      // Fetching stays deterministic: it is I/O, not judgement.
       const fetched = await fetchJobUrl(sourceUrl);
       diagnostics.push(...fetched.diagnostics);
       if (!fetched.ok) {
@@ -37,19 +41,27 @@ export async function POST(request: Request): Promise<Response> {
       return NextResponse.json({ ok: false, error: "Provide a job URL or paste the description." }, { status: 400 });
     }
 
-    const job = recorder.record("job_fetcher_extractor", "extracted requirements, seniority, and signals", () =>
-      extractJobSpec({ text: text!, sourceUrl, diagnostics, id: `job.${Date.now()}` }),
-    );
+    const model = modelFor("job_url_analyzer");
+    const analysis = await recorder.recordModel("job_url_analyzer", `requirements extracted by ${model.model}`, async () => {
+      const result = await analyzeJobWithModel({ text: text!, sourceUrl, diagnostics, id: `job.${Date.now()}` });
+      return { data: { job: result.job, alignmentThemes: result.alignmentThemes }, telemetry: result.telemetry };
+    });
 
-    state.job = job;
+    state.job = analysis.job;
     state.resume = undefined;
     state.provenanceMap = undefined;
     state.runs = [...state.runs.slice(-19), recorder.toRun()];
     await saveWorkspace(workspaceId, state);
 
-    const coverage = state.profile ? buildCoverage(state.profile, job) : undefined;
-    return NextResponse.json({ ok: true, job, coverage, run: recorder.toRun() });
+    const coverage = state.profile ? buildCoverage(state.profile, analysis.job) : undefined;
+    return NextResponse.json({
+      ok: true,
+      job: analysis.job,
+      alignmentThemes: analysis.alignmentThemes,
+      coverage,
+      run: recorder.toRun(),
+    });
   } catch (error) {
-    return NextResponse.json({ ok: false, error: (error as Error).message }, { status: 400 });
+    return aiErrorResponse(error);
   }
 }
