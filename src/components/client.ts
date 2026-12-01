@@ -2,10 +2,30 @@
 
 export const WORKSPACE_HEADER = { "x-workspace-id": "default" } as const;
 
+/** A field-level validation problem returned by an API route. */
+export interface FieldIssue {
+  path: string;
+  message: string;
+}
+
+export class ApiError extends Error {
+  readonly issues: FieldIssue[];
+
+  constructor(message: string, issues: FieldIssue[] = []) {
+    super(message);
+    this.name = "ApiError";
+    this.issues = issues;
+  }
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
-    headers: { ...WORKSPACE_HEADER, ...(init?.body && !(init.body instanceof FormData) ? { "content-type": "application/json" } : {}), ...init?.headers },
+    headers: {
+      ...WORKSPACE_HEADER,
+      ...(init?.body && !(init.body instanceof FormData) ? { "content-type": "application/json" } : {}),
+      ...init?.headers,
+    },
     cache: "no-store",
   });
   const text = await response.text();
@@ -13,17 +33,20 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     data = JSON.parse(text);
   } catch {
-    throw new Error(`Unexpected response from ${path} (${response.status}).`);
+    throw new ApiError(`Unexpected response from ${path} (${response.status}).`);
   }
   if (!response.ok) {
-    const err = data as { error?: string; hint?: string };
-    throw new Error([err.error, err.hint].filter(Boolean).join(" "));
+    const err = data as { error?: string; hint?: string; issues?: FieldIssue[] };
+    throw new ApiError(
+      [err.error, err.hint].filter(Boolean).join(" ") || `Request failed (${response.status}).`,
+      Array.isArray(err.issues) ? err.issues : [],
+    );
   }
   return data as T;
 }
 
 export function scoreTone(value: number): string {
-  if (value >= 75) return "#1f6f4a";
-  if (value >= 50) return "#8a5a12";
-  return "#8c2f2f";
+  if (value >= 75) return "var(--good)";
+  if (value >= 50) return "var(--warn)";
+  return "var(--bad)";
 }

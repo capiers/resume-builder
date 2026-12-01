@@ -19,23 +19,23 @@ function normalize(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9+#.]+/g, " ").trim();
 }
 
-/** Light stemming so "leading"/"led" and "migrations"/"migration" can meet. */
-function stem(term: string): string[] {
-  const out = new Set<string>([term]);
-  const words = term.split(" ").filter(Boolean).map((w) => {
-    if (w.length > 4 && w.endsWith("ing")) return w.slice(0, -3);
-    if (w.length > 3 && w.endsWith("ies")) return `${w.slice(0, -3)}y`;
-    if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) return w.slice(0, -1);
-    if (w.length > 4 && w.endsWith("ed")) return w.slice(0, -2);
-    return w;
-  });
-  out.add(words.join(" "));
-  return [...out];
+/**
+ * Reduce a word to one canonical form, so "leading", "leads" and "led" all land on
+ * the same token. Returns a single string rather than a list: emitting both the
+ * original and the stem as separate terms used to inflate the match threshold and
+ * cause false negatives.
+ */
+function stemWord(word: string): string {
+  const w = word.toLowerCase();
+  if (w.length > 4 && w.endsWith("ing")) return w.slice(0, -3);
+  if (w.length > 3 && w.endsWith("ies")) return `${w.slice(0, -3)}y`;
+  if (w.length > 4 && w.endsWith("ed")) return w.slice(0, -2);
+  if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) return w.slice(0, -1);
+  return w;
 }
 
 const VERB_FORMS: Record<string, string> = {
   leading: "led",
-  leading2: "led",
   building: "built",
   driving: "drove",
   managing: "managed",
@@ -49,22 +49,26 @@ const VERB_FORMS: Record<string, string> = {
   increasing: "increased",
   improving: "improved",
   delivering: "delivered",
+  scheduling: "schedule",
 };
 
+/** Words too short to be meaningful on their own unless they are a known skill. */
+const SHORT_SKILLS = new Set(["go", "c", "r", "ui", "ux", "qa", "ci", "cd", "ml", "ai", "bi", "etl", "sql"]);
+
 function termsFor(req: Requirement): string[] {
-  const base = [req.text, ...req.keywords].map(normalize).filter((t) => t.length > 2);
-  const expanded: string[] = [];
+  const base = [req.text, ...req.keywords].map(normalize).filter(Boolean);
+  const expanded = new Set<string>();
   for (const term of base) {
-    expanded.push(term, ...stem(term));
+    expanded.add(term);
+    expanded.add(stemWord(term));
     for (const [key, values] of Object.entries(SYNONYMS)) {
-      if (term.includes(key)) expanded.push(...values);
+      if (term.includes(key)) for (const value of values) expanded.add(normalize(value));
     }
     for (const [ing, past] of Object.entries(VERB_FORMS)) {
-      if (ing === "leading2") continue;
-      if (term.includes(ing)) expanded.push(term.split(ing).join(past));
+      if (term.includes(ing)) expanded.add(term.split(ing).join(past));
     }
   }
-  return [...new Set(expanded)];
+  return [...expanded];
 }
 
 interface CandidateEvidence {
@@ -81,14 +85,16 @@ interface CandidateEvidence {
 function buildEvidence(profile: CandidateProfile): CandidateEvidence[] {
   const evidence: CandidateEvidence[] = [];
   profile.roles.forEach((role, index) => {
-    // Role headers describe scope, not skills, so they are kept separate.
-    evidence.push({ id: role.id, text: role.summary ?? "", recency: index, kind: "role" });
+    // The job title is a real signal for ATS matching, so it counts as evidence even
+    // though the employer name does not describe what the candidate did.
+    evidence.push({ id: role.id, text: role.title, recency: index, kind: "role" });
     for (const bullet of role.bullets) {
       evidence.push({ id: bullet.id, text: bullet.text, recency: index, kind: "bullet" });
     }
   });
   for (const skill of profile.skills) {
-    // A listed skill is evidence for its own requirement, provided it came from the resume.
+    // A listed skill is evidence for its own requirement, provided it came from the resume
+    // or the candidate typed it themselves.
     const backed = skill.provenanceIds.length > 0 || skill.confirmed;
     evidence.push({ id: skill.id, text: skill.name, recency: 99, kind: "skill", backed });
   }
@@ -125,27 +131,30 @@ const GENERIC_WORDS = new Set([
 ]);
 
 /**
- * Significant words of a requirement, stemmed. A requirement is covered when most of
- * these appear in a candidate evidence line, which tolerates normal phrasing
- * differences without matching on a single shared keyword.
+ * Significant words of a requirement. A requirement is covered when enough of these
+ * appear in one candidate line, which tolerates phrasing differences without matching
+ * on a single shared keyword.
  */
 function requirementTerms(req: Requirement): { words: string[]; synonyms: string[] } {
   const text = `${req.text} ${req.keywords.join(" ")}`.toLowerCase();
   const rawWords = [
     ...new Set(
-      text.split(/[^a-z0-9+#.]+/).filter((w) => w.length > 2 && !GENERIC_WORDS.has(w)),
+      text
+        .split(/[^a-z0-9+#.]+/)
+        .filter((w) => w && !GENERIC_WORDS.has(w))
+        // Two-character words are noise unless they are a real skill ("Go", "C", "R").
+        .filter((w) => w.length > 2 || SHORT_SKILLS.has(w)),
     ),
   ];
-  const words = [...new Set(rawWords.flatMap((w) => stem(w)))];
+  // One canonical form per word, so a term is never counted twice.
+  const words = [...new Set(rawWords.map(stemWord))];
   const synonyms: string[] = [];
   for (const term of rawWords) {
     for (const [key, values] of Object.entries(SYNONYMS)) {
-      if (term.includes(key)) synonyms.push(...values.flatMap((v) => stem(v)));
+      if (term.includes(key)) for (const value of values) synonyms.push(normalize(value));
     }
-    // Tense variants must be derived from the raw word, not the stem.
     for (const [ing, past] of Object.entries(VERB_FORMS)) {
-      if (ing === "leading2") continue;
-      if (term.includes(ing)) synonyms.push(...stem(term.split(ing).join(past)));
+      if (term.includes(ing)) synonyms.push(...term.split(ing).join(past).split(" ").map(stemWord));
     }
   }
   return { words, synonyms };
@@ -157,21 +166,21 @@ function evidenceMatchesWords(
 ): boolean {
   const haystack = normalize(item.text);
   if (!haystack) return false;
-  const haystackWords = new Set(haystack.split(" ").flatMap((w) => stem(w)));
+  const haystackWords = new Set(haystack.split(" ").filter(Boolean).map(stemWord));
+  const haystackSet = new Set(haystack.split(" ").filter(Boolean));
   if (terms.words.length === 0) return false;
-  // Single-token skills must match a whole word: "Go" must not match "going-live".
-  const wordHits = terms.words.filter((w) => haystackWords.has(w)).length;
-  const synonymHit = terms.synonyms.some((s) => {
-    if (s.includes(" ")) return haystack.includes(s);
-    // Multi-letter synonyms also need whole-word equality for the same reason.
-    return haystackWords.has(s);
-  });
-  // Short terms (<= 3 chars) are too ambiguous to satisfy a requirement on their own.
-  const distinctiveHits = terms.words.filter((w) => w.length > 3 && haystackWords.has(w)).length;
-  if (distinctiveHits === 0 && !synonymHit) return false;
-  const hits = wordHits + (synonymHit ? 2 : 0);
+
+  // Whole-word matching only: "SQL" must not match "NoSQL", and "Go" must not match
+  // "going-live". Multi-word synonyms are matched against the raw text.
+  const wordHits = terms.words.filter((w) => haystackWords.has(w) || haystackSet.has(w)).length;
+  const synonymHit = terms.synonyms.some((s) =>
+    s.includes(" ") ? haystack.includes(s) : haystackWords.has(s) || haystackSet.has(s),
+  );
+
+  // A single distinctive term is enough when the requirement is one term; otherwise
+  // the line must cover about half of them.
   const needed = Math.max(1, Math.ceil(terms.words.length * 0.5));
-  return hits >= needed;
+  return wordHits >= needed || (synonymHit && wordHits >= needed - 1);
 }
 
 function matchRequirement(req: Requirement, evidence: CandidateEvidence[], profile: CandidateProfile): CoverageEntry {

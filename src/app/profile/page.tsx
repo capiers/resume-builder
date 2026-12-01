@@ -9,6 +9,8 @@ import {
   IconCheckCircle,
   IconGauge,
   IconInfo,
+  IconPencil,
+  IconUpload,
   IconUser,
 } from "@/components/icons";
 import { EmptyState, PageHeader } from "@/components/ui";
@@ -40,6 +42,17 @@ const KIND_TONE: Record<OpenQuestion["kind"], string> = {
   missing_skill_evidence: "neutral",
   contradiction: "warn",
   missing_contact: "neutral",
+};
+
+/** A hint that matches the question, so a contact field never asks for a number. */
+const ANSWER_PLACEHOLDER: Record<OpenQuestion["kind"], string> = {
+  missing_metric: "e.g. Cut reconciliation incidents by 63%",
+  missing_dates: "e.g. 2021-03 to present",
+  missing_scope: "e.g. 3 squads, 9 engineers, 40M accounts",
+  missing_ownership: "e.g. Led the platform team of 6",
+  missing_skill_evidence: "e.g. Used it to rebuild our billing pipeline",
+  contradiction: "e.g. These overlapped; the second was part-time",
+  missing_contact: "Type your answer",
 };
 
 export default function ProfilePage() {
@@ -116,22 +129,26 @@ export default function ProfilePage() {
         <PageHeader
           step="Step 2 of 4"
           title="Master profile"
-          description="Your profile is built from the resume you import."
+          description="Your profile is built from a resume you import, or from details you type in."
         />
         {error && <div className="alert bad mb-16">{error}</div>}
         <EmptyState
           icon={<IconUser size={18} />}
           title="Nothing to show yet"
-          action={
-            <Link href="/import" className="button primary">
-              <IconArrowRight size={15} />
-              Import a resume first
-            </Link>
-          }
         >
-          Start with Step 1. Once your resume is in, this page becomes your interview and your career
-          timeline.
+          Start with Step 1. You can import an existing resume in about a minute, or build a profile from
+          scratch if you do not have one.
         </EmptyState>
+        <div className="row mt-16" style={{ gap: 10 }}>
+          <Link href="/import" className="button primary">
+            <IconUpload size={15} />
+            Import a resume
+          </Link>
+          <Link href="/build" className="button secondary">
+            <IconPencil size={15} />
+            Build from scratch
+          </Link>
+        </div>
       </>
     );
   }
@@ -237,7 +254,7 @@ export default function ProfilePage() {
                       aria-label={q.question}
                       value={answers[q.id] ?? ""}
                       onChange={(event) => setAnswers((prev) => ({ ...prev, [q.id]: event.target.value }))}
-                      placeholder="Answer in your own words. Include a number if you can."
+                      placeholder={ANSWER_PLACEHOLDER[q.kind] ?? "Answer in your own words."}
                     />
                   </div>
                 ))}
@@ -265,6 +282,17 @@ export default function ProfilePage() {
             <span className="badge neutral">{profile.roles.length} roles</span>
           </div>
           <div className="card-body">
+            {profile.roles.length === 0 ? (
+              <EmptyState icon={<IconUser size={18} />} title="No roles yet">
+                Add your work history so the critique and tailored resumes have something to work
+                with. You can do that here or in the builder.
+                <span style={{ display: "block", marginTop: 8 }}>
+                  <Link href="/build" className="small">
+                    Add your work history
+                  </Link>
+                </span>
+              </EmptyState>
+            ) : (
             <div className="timeline">
               {profile.roles.map((role) => (
                 <article className="role" key={role.id}>
@@ -298,6 +326,7 @@ export default function ProfilePage() {
                 </article>
               ))}
             </div>
+            )}
 
             {profile.skills.length > 0 && (
               <>

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { InterviewAnswerSchema, type InterviewAnswer } from "@/lib/schemas/profile";
 import { buildProfile, nextQuestionBatch } from "@/lib/workers/profile-builder";
+import { blankProfile } from "@/lib/workers/profile-author";
 import { loadWorkspace, saveWorkspace } from "@/lib/store/workspace";
 import type { ParsedResume } from "@/lib/workers/resume-parser";
 
@@ -25,13 +26,16 @@ function emptyParsed(): ParsedResume {
   };
 }
 
+/**
+ * The interview works from a blank profile as well as an imported one. A candidate
+ * building from scratch has no resume to parse, so the first visit creates an empty
+ * profile and the questions do the work.
+ */
 export async function GET(request: Request): Promise<Response> {
   const workspaceId = request.headers.get("x-workspace-id") ?? "default";
   const state = await loadWorkspace(workspaceId);
-  if (!state.profile) {
-    return NextResponse.json({ ok: false, error: "No profile yet. Import a resume first." }, { status: 404 });
-  }
-  return NextResponse.json({ ok: true, profile: state.profile, questions: nextQuestionBatch(state.profile) });
+  const profile = state.profile ?? blankProfile(undefined, new Date().toISOString());
+  return NextResponse.json({ ok: true, profile, questions: nextQuestionBatch(profile) });
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -45,10 +49,11 @@ export async function POST(request: Request): Promise<Response> {
       return NextResponse.json({ ok: false, error: "No answers supplied." }, { status: 400 });
     }
     const state = await loadWorkspace(workspaceId);
-    if (!state.profile) {
-      return NextResponse.json({ ok: false, error: "No profile yet. Import a resume first." }, { status: 404 });
-    }
-    const { profile } = buildProfile({ parsed: emptyParsed(), existing: state.profile, answers });
+    const { profile } = buildProfile({
+      parsed: emptyParsed(),
+      existing: state.profile ?? blankProfile(undefined, new Date().toISOString()),
+      answers,
+    });
     const questions = nextQuestionBatch(profile);
     state.profile = profile;
     // A changed profile invalidates prior critique and tailored output.

@@ -351,23 +351,40 @@ export function tailorResume(input: {
   }));
 
   const topBullet = roles.flatMap((r) => r.bullets).find((b) => /\d/.test(b.text))?.text;
-  const summary = summarize(profile, topBullet, job);
 
-  // The summary is generated text too, so it goes through the same guard. Its
-  // sources are the headline, the employer names, the reused bullet, and nothing else.
-  const summarySources = [
-    profile.identity.headline,
-    ...profile.roles.slice(0, 3).map((r) => r.organization),
+  // The summary is generated text too, so every sentence goes through the same
+  // guard. Its sources are the headline, the employer names, and the reused bullet.
+  const headline = profile.identity.headline || profile.roles[0]?.title || "";
+  const orgs = profile.roles.slice(0, 3).map((r) => r.organization).filter(Boolean);
+  const summarySources = [headline, ...orgs].filter(Boolean);
+  const bodySentences = [
+    headline ? `${headline.replace(/[.\s]+$/, "")}.` : "",
+    orgs.length ? `Background across ${listJoin(orgs)}.` : "",
+    topBullet ? `${topBullet.replace(/[.\s]+$/, "")}.` : "",
   ].filter(Boolean);
-  const summaryGuard = assertGrounded(summary, [summarySources.join(" "), ...(topBullet ? [topBullet] : [])]);
-  if (!summaryGuard.ok) {
-    const reasons = [
-      summaryGuard.offending.length ? `unsupported numbers: ${summaryGuard.offending.join(", ")}` : "",
-      summaryGuard.unsupportedWords.length ? `unsupported wording: ${summaryGuard.unsupportedWords.join(", ")}` : "",
-    ].filter(Boolean);
-    dropped.push(`summary (${reasons.join("; ") || "no provenance"})`);
-    summary.text = "";
-    summary.provenanceIds = [];
+
+  const summary = summarize(profile, topBullet, job);
+  function checkSummary(text: string): boolean {
+    if (!text) return false;
+    return assertGrounded({ text, provenanceIds: summary.provenanceIds }, [
+      summarySources.join(" "),
+      ...(topBullet ? [topBullet] : []),
+    ]).ok;
+  }
+
+  // If the target sentence cannot be traced (for example the posting calls for an
+  // "engineer" and the candidate is not one), drop that sentence and keep the rest
+  // of the summary rather than blanking it altogether.
+  if (!checkSummary(summary.text)) {
+    const body = bodySentences.join(" ");
+    if (checkSummary(body)) {
+      dropped.push("summary: target-role sentence could not be traced");
+      summary.text = body;
+    } else {
+      dropped.push("summary: no sentence could be traced to the profile");
+      summary.text = "";
+      summary.provenanceIds = [];
+    }
   }
 
   // Skills: keep only skills present in the profile; cite the profile lines that used them.

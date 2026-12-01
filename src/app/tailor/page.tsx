@@ -67,6 +67,7 @@ export default function TailorPage() {
   const [tab, setTab] = useState<Tab>("preview");
   const [loaded, setLoaded] = useState(false);
   const [hasProfile, setHasProfile] = useState(true);
+  const [hasRoles, setHasRoles] = useState(true);
   const previewRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
@@ -78,10 +79,11 @@ export default function TailorPage() {
           resume?: TailoredResume;
           provenanceMap?: ProvenanceMapEntry[];
           dropped?: string[];
-          profile?: unknown;
+          profile?: { roles?: unknown[] };
         };
       }>("/api/workspace");
       setHasProfile(Boolean(data.state.profile));
+      setHasRoles((data.state.profile?.roles?.length ?? 0) > 0);
       if (data.state.job) setJob(data.state.job);
       if (data.state.resume) {
         // Restored from disk: we know the provenance map exists, but the artifact
@@ -160,18 +162,38 @@ export default function TailorPage() {
           title="Tailor to a role"
           description="Match a job posting against evidence you actually have, then generate a grounded variant."
         />
-        <EmptyState
-          icon={<IconTarget size={18} />}
-          title="You need a profile first"
-          action={
-            <Link href="/import" className="button primary">
-              <IconArrowRight size={15} />
-              Import your resume
-            </Link>
-          }
-        >
-          Tailoring pulls from your master profile, which is built in Step 1. It takes about a minute.
+        <EmptyState icon={<IconTarget size={18} />} title="You need a profile first">
+          Tailoring pulls from your master profile. Import a resume, or type your history in.
         </EmptyState>
+        <div className="row mt-16" style={{ gap: 10 }}>
+          <Link href="/import" className="button primary">
+            <IconArrowRight size={15} />
+            Import a resume
+          </Link>
+          <Link href="/build" className="button secondary">
+            Build from scratch
+          </Link>
+        </div>
+      </>
+    );
+  }
+
+  if (loaded && hasProfile && !hasRoles) {
+    return (
+      <>
+        <PageHeader
+          step="Step 4 of 4"
+          title="Tailor to a role"
+          description="Match a job posting against evidence you actually have, then generate a grounded variant."
+        />
+        <EmptyState icon={<IconTarget size={18} />} title="Your profile has no roles yet">
+          A tailored resume is assembled from your roles and achievements, so add at least one first.
+        </EmptyState>
+        <div className="row mt-16" style={{ gap: 10 }}>
+          <Link href="/build" className="button primary">
+            Add your work history
+          </Link>
+        </div>
       </>
     );
   }
