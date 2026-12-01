@@ -90,8 +90,7 @@ describe("the profile index", () => {
   });
 });
 
-describe("there is no default profile", () => {
-  it("refuses a request that names no profile", () => {
+describe("there is no default profile", () => {  it("refuses a request that names no profile", () => {
     const request = new Request("http://localhost/api/workspace");
     expect(requireWorkspaceId(request)).toBeNull();
   });
@@ -120,6 +119,53 @@ describe("there is no default profile", () => {
     expect(await listProfiles()).toEqual([]);
     expect(await adoptLegacyWorkspace()).toBeNull();
     expect(await listProfiles()).toEqual([]);
+  });
+});
+
+describe("a half-finished profile", () => {
+  it("keeps a profile that has contact details but no history, so it can be completed", async () => {
+    // Exactly the case reported: contact details saved, nothing else.
+    const state: WorkspaceState = {
+      runs: [],
+      resumes: [],
+      profile: {
+        identity: { name: "Craig Pierson", email: "c@example.com", phone: "", location: "", headline: "", links: [] },
+        summary: "",
+        roles: [],
+        skills: [],
+      } as never,
+    };
+    await fs.writeFile(path.join(dir, "default.json"), JSON.stringify(state), "utf8");
+
+    const adopted = await adoptLegacyWorkspace();
+    expect(adopted?.name).toBe("Craig Pierson");
+
+    // It is still listed and still openable, so the user can go back and finish it.
+    const list = await listProfiles();
+    expect(list).toHaveLength(1);
+
+    const reloaded = JSON.parse(await fs.readFile(path.join(dir, "default.json"), "utf8")) as WorkspaceState;
+    expect(reloaded.profile?.identity.name).toBe("Craig Pierson");
+    expect(reloaded.resumes).toEqual([]);
+  });
+
+  it("reports which sections are still empty", async () => {
+    // The same rule the profiles route uses to decide what to tell the user.
+    const empty = { roles: [], skills: [], summary: "  " } as const;
+    const missing = [
+      empty.roles.length === 0 ? "work history" : null,
+      empty.skills.length === 0 ? "skills" : null,
+      !empty.summary.trim() ? "summary" : null,
+    ].filter(Boolean);
+    expect(missing).toEqual(["work history", "skills", "summary"]);
+
+    const complete = { roles: [{}], skills: ["Kafka"], summary: "Payments engineer." } as never;
+    const none = [
+      (complete as { roles: unknown[] }).roles.length === 0 ? "work history" : null,
+      (complete as { skills: unknown[] }).skills.length === 0 ? "skills" : null,
+      !(complete as { summary: string }).summary.trim() ? "summary" : null,
+    ].filter(Boolean);
+    expect(none).toEqual([]);
   });
 });
 

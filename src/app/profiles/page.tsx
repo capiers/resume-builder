@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api } from "@/components/client";
 import { useProfile } from "@/components/profile-context";
 import { Tip } from "@/components/tip";
-import { IconAlert, IconCheckCircle, IconInfo, IconPlus, IconTrash, IconUser } from "@/components/icons";
+import { IconAlert, IconCheckCircle, IconInfo, IconPencil, IconPlus, IconTrash, IconUser } from "@/components/icons";
 import { PageHeader } from "@/components/ui";
 
 /**
@@ -41,6 +42,8 @@ interface ProfileRow {
   candidateName: string;
   resumeCount: number;
   resumes: ResumeSummary[];
+  /** Sections still empty: work history, skills, summary. */
+  missing: string[];
 }
 
 function when(iso: string): string {
@@ -274,10 +277,19 @@ export default function ProfilesPage() {
                     <div className="profile-meta">
                       {profile.resumeCount} resume{profile.resumeCount === 1 ? "" : "s"} · updated {when(profile.updatedAt)}
                     </div>
+                    {/* Say what is unfinished. "0 resumes" alone does not explain that the
+                        career history itself is still empty. */}
+                    {profile.missing && profile.missing.length > 0 && (
+                      <div className="profile-meta" style={{ marginTop: 3 }}>
+                        <span className="badge warn" style={{ fontSize: 10.5 }}>
+                          Missing {profile.missing.join(", ")}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <div className="row" style={{ gap: 6 }}>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                   {isActive ? (
                     <span className="badge good">
                       <IconCheckCircle size={12} /> Working here
@@ -292,6 +304,20 @@ export default function ProfilesPage() {
                       </button>
                     </Tip>
                   )}
+                  {/* The way in. Without this, an active card offered only Delete, so a
+                      half-finished profile had no route back to the form that completes it. */}
+                  <Tip
+                    label={
+                      profile.resumeCount > 0
+                        ? "Opens the profile details so you can add or correct roles, skills and summary."
+                        : "Opens the profile form with what you have already filled in, so you can finish it."
+                    }
+                  >
+                    <Link href="/build" className="button primary small">
+                      <IconPencil size={13} />
+                      {profile.missing && profile.missing.length > 0 ? "Fill in the gaps" : "Edit details"}
+                    </Link>
+                  </Tip>
                   <Tip label="Deletes this profile and every resume built from it. Asks before deleting.">
                     <button
                       className="button ghost small"
@@ -311,7 +337,8 @@ export default function ProfilesPage() {
                     </div>
                     {profile.resumes.length === 0 ? (
                       <p className="hint" style={{ margin: 0 }}>
-                        None yet. Use “New resume” above to make one.
+                        No resumes yet. <strong>Fill in the gaps</strong> above completes the career history every resume
+                        is built from, or <strong>New resume</strong> at the top starts one for a specific job.
                       </p>
                     ) : (
                       <ul className="resume-list">
