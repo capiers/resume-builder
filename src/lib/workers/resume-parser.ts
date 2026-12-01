@@ -97,6 +97,18 @@ const SPECIALISATION_WORDS =
 const ROLE_NOUN =
   /\b(engineer|developer|manager|designer|analyst|consultant|scientist|architect|director|lead|head|intern|fellow|researcher|specialist|administrator|coordinator|officer|president|founder|partner|strategist|technician|associate|programmer|writer|editor|producer|advisor|lecturer|professor)\b/i;
 
+/** An all-caps line that names a job, e.g. "SENIOR ACCOUNT EXECUTIVE". */
+function looksLikeUppercaseTitle(line: string): boolean {
+  const text = line.trim();
+  if (text.length < 4 || text.length > 60) return false;
+  const letters = text.replace(/[^A-Za-z]/g, "");
+  if (letters.length < 4 || text !== text.toUpperCase()) return false;
+  if (/\d/.test(text)) return false;
+  return !/\b(experience|history|profile|summary|objective|skills|education|awards|publications|projects|languages)\b/i.test(
+    text,
+  );
+}
+
 /** Contact lines, sentences and prose are never a role title or employer. */
 function isHeaderCandidate(line: string): boolean {  if (EMAIL_RE.test(line) || URL_RE.test(line) || PHONE_RE.test(line)) return false;
   if (line.length > 90) return false;
@@ -492,12 +504,15 @@ export function parseResume(input: ParseInput): ParsedResume {
       for (let back = 1; back <= 4; back += 1) {
         const prev = lines[lineIndex - back];
         if (!prev) break;
-        if (prev.blankBefore && back > 1) break;
         if (isBulletLine(prev.text)) break;
         if (parseDateRange(prev.text)) break;
         if (sectionOf[prev.index] === "heading") break;
         if (sectionOf[prev.index] !== "experience" && expIndices.length > 0) break;
         if (!isHeaderCandidate(prev.text)) break;
+        // A blank line normally ends the block, but an all-caps title is often separated from
+        // its dates by one ("SENIOR ACCOUNT EXECUTIVE" / "" / "Northwind Media" / "Jun 2014").
+        // Stopping there read the employer as the job title and lost the real one.
+        if (prev.blankBefore && back > 1 && !(back === 2 && looksLikeUppercaseTitle(prev.text))) break;
         block.unshift(prev.text);
       }
       if (block.length >= 2) {

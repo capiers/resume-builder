@@ -155,9 +155,27 @@ export function detectSectionHeading(line: string): { kind: string; label: strin
   const letters = clean.replace(/[^A-Za-z]/g, "");
   const isUpper = letters.length >= 3 && clean === clean.toUpperCase();
   if (isUpper && words.length <= 6 && !/\d/.test(clean)) {
+    // An all-caps résumé writes its job titles in caps too ("CLIENT SERVICES DIRECTOR"), so
+    // caps alone cannot mean "heading". A line naming a role is a title, and treating it as a
+    // heading turned the employer underneath into the job title and dumped the achievements
+    // into an unparsed pile.
+    if (namesARole(clean)) return null;
     return { kind: "custom", label: clean };
   }
   return null;
+}
+
+/** Caps words that name a job rather than a section of the document. */
+const ROLE_WORD =
+  /\b(director|manager|engineer|developer|consultant|analyst|executive|specialist|coordinator|supervisor|officer|president|founder|partner|associate|architect|scientist|designer|accountant|attorney|technician|administrator|lead|head|chief|vp|svp|evp|intern|fellow|researcher|writer|editor|producer|advisor|strategist|representative|assistant|agent|broker|recruiter|programmer|owner|principal)\b/i;
+
+/** Section words that appear in a heading, whatever else it contains. */
+const SECTION_WORD =
+  /\b(experience|history|profile|summary|objective|skills|competencies|expertise|education|training|awards|honors|honours|publications|projects|languages|certifications|licenses|interests|references|volunteer|affiliations|background)\b/i;
+
+function namesARole(line: string): boolean {
+  if (SECTION_WORD.test(line)) return false;
+  return ROLE_WORD.test(line);
 }
 
 /** Month names in the languages people actually paste, mapped to their number. */

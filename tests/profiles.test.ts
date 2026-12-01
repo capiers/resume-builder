@@ -14,7 +14,7 @@ import {
   upsertProfile,
   removeProfileFromIndex,
 } from "@/lib/store/profiles";
-import { requireWorkspaceId } from "@/lib/store/workspace";
+import { loadWorkspace, requireWorkspaceId, saveWorkspace } from "@/lib/store/workspace";
 import type { WorkspaceState } from "@/lib/pipeline/state";
 import type { TailoredResume } from "@/lib/schemas/tailored";
 
@@ -296,5 +296,32 @@ describe("resumes inside a profile", () => {
 
     // The legacy mirror still identifies it, so it is found rather than orphaned.
     expect(activeResume(state)?.name).toBe("One");
+  });
+});
+
+describe("saving a workspace", () => {
+  it("keeps a valid workspace when saves of the same profile overlap", async () => {
+    // Creating a profile and importing into it can save the same workspace at once. A shared
+    // temp name let one write destroy the other's temp file, leaving an empty profile file
+    // beside the imported data.
+    const writes = Array.from({ length: 6 }, (_, i) =>
+      saveWorkspace("profile-race", { runs: [], resumes: [], activeResumeId: `r${i}` }),
+    );
+    await expect(Promise.all(writes)).resolves.toBeDefined();
+
+    const raw = await fs.readFile(path.join(dir, "profile-race.json"), "utf8");
+    // The file must be one person's data, not a truncated or interleaved mix.
+    const saved = JSON.parse(raw) as WorkspaceState;
+    expect(saved.activeResumeId).toMatch(/^r[0-5]$/);
+    expect((await fs.readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("leaves no temp file behind and writes both workspaces", async () => {
+    await saveWorkspace("profile-a", { runs: [], resumes: [], activeResumeId: "a" });
+    await saveWorkspace("profile-b", { runs: [], resumes: [], activeResumeId: "b" });
+
+    expect((await loadWorkspace("profile-a")).activeResumeId).toBe("a");
+    expect((await loadWorkspace("profile-b")).activeResumeId).toBe("b");
+    expect((await fs.readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 });

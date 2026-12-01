@@ -58,9 +58,28 @@ export async function loadWorkspace(workspaceId: string): Promise<WorkspaceState
 export async function saveWorkspace(workspaceId: string, state: WorkspaceState): Promise<void> {
   const file = workspacePath(workspaceId);
   await fs.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
+  // A unique name per write: two saves in the same process (creating a profile and then
+  // importing into it) must not share a temp file and lose one of the two writes.
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(state, null, 2), "utf8");
-  await fs.rename(tmp, file);
+  try {
+    // On Windows a rename over a file another request is reading can fail with EPERM or
+    // EBUSY. The work is already on disk, so retrying briefly succeeds rather than surfacing
+    // a write error the user cannot act on.
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await fs.rename(tmp, file);
+        return;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? "";
+        if (attempt >= 8 || !["EPERM", "EBUSY", "EACCES"].includes(code)) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 15 * (attempt + 1)));
+      }
+    }
+  } finally {
+    // Nothing to clean up after a successful rename; this only removes what a failure left.
+    await fs.rm(tmp, { force: true }).catch(() => null);
+  }
 }
 
 export async function deleteWorkspace(workspaceId: string): Promise<void> {

@@ -69,8 +69,31 @@ export function buildProfile(input: {
   existing?: CandidateProfile;
   answers?: InterviewAnswer[];
   now?: string;
+  /**
+   * "interview" (default) keeps the existing identity, because an answer is one field at a time
+   * and must not restate the whole person.
+   *
+   * "import" lets the document win instead. A resume the user explicitly imported is the
+   * authority on who it belongs to — importing Stacy's CV into Craig's profile must not keep
+   * producing Craig. Fields the document lacks still fall back to the existing profile.
+   */
+  identitySource?: "interview" | "import";
 }): { profile: CandidateProfile; questions: OpenQuestion[] } {
   const base = input.existing ?? emptyProfile();
+  const imported = input.identitySource === "import";
+  /**
+   * Import: the document defines the person.
+   *
+   * This replaces the saved value rather than filling only the blanks. An imported resume is
+   * the authority on who the profile is about, so importing one person's CV into another's
+   * profile must not leave the second person's phone number attached — a resume sent out with
+   * the wrong contact details is worse than a field being empty, and the interview already asks
+   * for anything missing.
+   *
+   * Interview (the default) keeps the saved value: an answer is one field at a time and must
+   * not restate the whole person.
+   */
+  const pick = (saved: string, parsed: string): string => (imported ? parsed : saved || parsed);
   const now = input.now ?? new Date().toISOString();
   const provenance = [...base.provenance, ...input.parsed.provenance];
   const provById = new Map(provenance.map((p) => [p.id, p]));
@@ -134,14 +157,16 @@ export function buildProfile(input: {
     version: input.existing ? base.version + 1 : 1,
     updatedAt: now,
     identity: {
-      name: base.identity.name || input.parsed.identity.name,
-      headline: base.identity.headline || input.parsed.identity.headline,
-      email: base.identity.email || input.parsed.identity.email,
-      phone: base.identity.phone || input.parsed.identity.phone,
-      location: base.identity.location || input.parsed.identity.location,
-      links: [...new Set([...base.identity.links, ...input.parsed.identity.links])],
+      name: pick(base.identity.name, input.parsed.identity.name),
+      headline: pick(base.identity.headline, input.parsed.identity.headline),
+      email: pick(base.identity.email, input.parsed.identity.email),
+      phone: pick(base.identity.phone, input.parsed.identity.phone),
+      location: pick(base.identity.location, input.parsed.identity.location),
+      links: imported
+        ? [...new Set(input.parsed.identity.links)]
+        : [...new Set([...base.identity.links, ...input.parsed.identity.links])],
     },
-    summary: base.summary || input.parsed.summary,
+    summary: pick(base.summary, input.parsed.summary),
     roles,
     // Interview-only merges must not wipe skills either.
     skills: input.parsed.roles.length === 0 ? base.skills : [...skillMap.values()],
