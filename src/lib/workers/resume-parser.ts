@@ -50,6 +50,7 @@ export const ParsedResumeSchema = z.object({
   skills: z.array(z.string()),
   education: z.array(z.object({ credential: z.string(), institution: z.string(), raw: z.string() })),
   certifications: z.array(z.string()),
+    languages: z.array(z.string()).optional().default([]),
   projects: z.array(z.object({ name: z.string(), description: z.string(), raw: z.string() })),
   unparsedLines: z.array(z.string()),
   provenance: z.array(ProvenanceSchema),
@@ -86,7 +87,11 @@ const ACTION_VERB_START =
 const SPECIALISATION_WORDS =
   /^(platform|infrastructure|infra|backend|frontend|full ?stack|mobile|data|security|cloud|devops|sre|growth|product|design|systems|core|payments|merchant|customer|support|engineering|science|analytics|research|operations|reliability|applications?|services?|network|storage|api|ui|ux|ios|android|web|machine learning|ml|ai)$/i;
 
-/** A role noun anywhere in a line marks it as a title, even if it opens with a verb. */
+/**
+ * A role noun marks a line as a title — but only when the line is short and does not read
+ * as a sentence. Without the length and sentence tests, prose that merely mentions a role
+ * ("Managed the roadmap with the engineering director") was accepted as a job title.
+ */
 const ROLE_NOUN =
   /\b(engineer|developer|manager|designer|analyst|consultant|scientist|architect|director|lead|head|intern|fellow|researcher|specialist|administrator|coordinator|officer|president|founder|partner|strategist|technician|associate|programmer|writer|editor|producer|advisor|lecturer|professor)\b/i;
 
@@ -95,9 +100,15 @@ function isHeaderCandidate(line: string): boolean {
   if (EMAIL_RE.test(line) || URL_RE.test(line) || PHONE_RE.test(line)) return false;
   if (line.length > 90) return false;
   const trimmed = line.trim();
-  // "Managed Services Engineer, Acme" is a title, so a role noun outranks the verb test.
-  if (ACTION_VERB_START.test(trimmed) && !ROLE_NOUN.test(trimmed)) return false;
-  if (/[.!?]$/.test(trimmed) && trimmed.split(/\s+/).length > 3) return false;
+  const words = trimmed.split(/\s+/);
+  const opensWithVerb = ACTION_VERB_START.test(trimmed);
+  if (opensWithVerb) {
+    // "Managed Services Engineer, Acme" is a title: short, noun-phrase shaped, and naming a
+    // role. "Managed the roadmap with the engineering director" is a sentence and stays out.
+    const nounPhrase = words.length <= 7 && ROLE_NOUN.test(trimmed) && !/^(the|a|an|our|my|this|that|their)\b/i.test(trimmed.split(/\s+/)[1] ?? "");
+    if (!nounPhrase) return false;
+  }
+  if (/[.!?]$/.test(trimmed) && words.length > 3) return false;
   return true;
 }
 
@@ -164,20 +175,36 @@ export function parseResume(input: ParseInput): ParsedResume {
   const sectionOf: string[] = new Array(lines.length).fill("header");
   let currentSection = "header";
   let skipUntilNextHeading = false;
+  /** Set while a list-style inline label is still collecting continuation lines. */
+  let listSection: string | null = null;
 
   /**
-   * Some resumes write a section as one labelled line ("Skills: TypeScript, Kafka")
-   * instead of a heading. Read the label before heading detection so those values land
-   * in the right section and stop being treated as experience prose.
+   * Some resumes write a section as one labelled line ("Skills: TypeScript, Kafka") instead
+   * of a heading. Read the label before heading detection so those values land in the right
+   * section and stop being treated as experience prose. The label also opens a section, so
+   * the lines after it belong to it ("Technologies: AWS" then "Kafka" on the next line).
    */
   const inlineSections: string[] = [];
   const KIND_LABEL =
-    /^(skills?|technical skills|core competencies|technologies|education|experience|professional experience|work experience|projects?|certifications?|languages|summary|profile)\s*[:–-]\s*(.+)$/i;
+    /^(skills?|technical skills|core competencies|competencies|technologies|tools|education|experience|professional experience|work experience|projects?|certifications?|languages?|summary|profile)\s*[:–-]\s*(.+)$/i;
+  /** Labels whose values are lists rather than prose paragraphs. */
+  const LIST_KINDS = new Set(["skills", "languages", "certifications", "projects"]);
   const INLINE_KIND: Record<string, string> = {
-    skill: "skills", "technical skill": "skills", "core competency": "skills", technology: "skills",
-    education: "education", experience: "experience", "professional experience": "experience",
-    "work experience": "experience", project: "projects", certification: "certifications",
-    language: "languages", summary: "summary", profile: "summary",
+    skill: "skills",
+    "technical skill": "skills",
+    "core competency": "skills",
+    competency: "skills",
+    technology: "skills",
+    tool: "skills",
+    education: "education",
+    experience: "experience",
+    "professional experience": "experience",
+    "work experience": "experience",
+    project: "projects",
+    certification: "certifications",
+    language: "languages",
+    summary: "summary",
+    profile: "summary",
   };
 
   for (let i = 0; i < lines.length; i += 1) {
@@ -190,11 +217,33 @@ export function parseResume(input: ParseInput): ParsedResume {
     if (inline?.[2]) {
       const kind = INLINE_KIND[inline[1]!.toLowerCase().replace(/s$/, "")] ?? INLINE_KIND[inline[1]!.toLowerCase()];
       if (kind) {
-        inlineSections.push(`${kind}\u0000${inline[2]!.trim()}`);
+        const value = inline[2]!.trim();
         // The line's value moves to the inline list, so exclude the raw line from the
         // section body or every skill would be read twice ("Skills: TypeScript").
         sectionOf[i] = "inline";
+        if (value) inlineSections.push(`${kind}\u0000${value}`);
+        // Open the section so following lines are attributed to it. A one-line field holds
+        // its own value and stays closed; a list label ("Technologies:") takes continuation
+        // lines, and those must count as inline values too or they would be dropped.
+        if (LIST_KINDS.has(kind) || !value) {
+          currentSection = kind;
+          listSection = kind;
+        } else {
+          listSection = null;
+        }
         continue;
+      }
+    }
+    if (listSection) {
+      // A continuation line of the preceding list label ("Kafka" under "Technologies:").
+      if (isBulletLine(line.text) || parseDateRange(line.text) || detectSectionHeading(line.text)) {
+        listSection = null;
+      } else if (sectionOf[i] === "header") {
+        inlineSections.push(`${listSection}\u0000${stripBulletPrefix(line.text)}`);
+        sectionOf[i] = "inline";
+        continue;
+      } else {
+        listSection = null;
       }
     }
     const heading = detectSectionHeading(line.text);
@@ -480,6 +529,18 @@ export function parseResume(input: ParseInput): ParsedResume {
     return { name: (name ?? text).trim(), description: rest.join(" ").trim(), raw: text };
   });
 
+  const languages = Array.from(
+    new Set(
+      sectionText("languages")
+        .concat(inlineValue("languages"))
+        .join(", ")
+        .split(/[,;|•·\n]/)
+        .map((s) => stripBulletPrefix(s).trim())
+        .filter((s) => s.length > 1 && s.length < 40),
+    ),
+  );
+  for (const language of languages) addProvenance(language, 0.9);
+
   const unparsedLines = lines
     .filter((_, i) => sectionOf[i] === "custom")
     .map((l) => l.text);
@@ -495,6 +556,7 @@ export function parseResume(input: ParseInput): ParsedResume {
     skills,
     education,
     certifications,
+    languages,
     projects,
     unparsedLines,
     provenance,
