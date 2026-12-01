@@ -298,6 +298,43 @@ powershell -ExecutionPolicy Bypass -File scripts/smoke.ps1
 Workspace data is stored as JSON under the OS app-data directory
 (`%APPDATA%\ResumeIntelligence` on Windows). Override it with `RESUME_INTEL_DATA_DIR`.
 
+## Agent access (MCP server)
+
+The same capabilities are available to an AI agent — Claude Desktop, or any MCP client — through a
+local MCP server. It runs over stdio, uses the same workspace as the app, and never touches the
+provider keys.
+
+```bash
+npm run build:mcp    # writes mcp/server.mjs
+npm run mcp:smoke    # runs a full workflow over real MCP stdio
+```
+
+Nine tools cover the whole workflow: `get_workspace`, `import_resume`, `create_profile`,
+`answer_question`, `analyze_job`, `tailor_resume`, `critique_resume`, `edit_resume`,
+`save_resume`. Full documents are exposed as **resources** (`resume://current`, `profile://current`,
+`job://current`, `questions://open`) rather than as tool output, so an agent reads them only when it
+needs them. Two **prompts** carry the grounding rule and a review checklist.
+
+`import_resume(path)` only reads inside the app data folder, the save folder, and folders listed in
+`RESUME_BUILDER_MCP_ROOTS`, so it cannot become a general-purpose file reader.
+
+The tool set is deliberately smaller than the internal API. There is no separate getter per
+document, no per-stage tool, and no shell or raw-fetch tool — the reasoning behind each inclusion
+and rejection is written up in [docs/mcp-tool-design.md](docs/mcp-tool-design.md).
+
+Add it to a client's config:
+
+```json
+{
+  "mcpServers": {
+    "resume-builder": {
+      "command": "node",
+      "args": ["C:/repos/resume-builder/mcp/server.mjs"]
+    }
+  }
+}
+```
+
 ## Screens
 
 The four screens form a single guided flow, and every page states which step it is and what to do

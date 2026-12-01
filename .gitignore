@@ -10,3 +10,6 @@ coverage/
 next-env.d.ts
 
 tsconfig.tsbuildinfo
+
+# Generated MCP server bundle (npm run build:mcp)
+mcp/server.mjs

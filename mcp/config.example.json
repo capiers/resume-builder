@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "resume-builder": {
+      "command": "node",
+      "args": ["C:/repos/resume-builder/mcp/server.mjs"],
+      "env": {}
+    }
+  }
+}
