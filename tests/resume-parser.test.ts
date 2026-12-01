@@ -74,3 +74,139 @@ describe("resume_parser", () => {
     expect(all).not.toContain("GraphQL");
   });
 });
+
+/**
+ * A resume that does not match the expected shape must still be read without losing
+ * information. Each case here is a format real users paste in.
+ */
+describe("unfamiliar resume formats", () => {
+  const parse = (text: string) => parseResume({ text, sourceLabel: "text:test" });
+
+  it("reads a Markdown resume as if it were plain text", () => {
+    const parsed = parse(`# Jordan Ellis
+Staff Engineer
+
+## Experience
+### Staff Engineer — Northwind
+*Mar 2021 - Present*
+- Led migration cutting p99 from 840ms to 210ms
+
+## Skills
+TypeScript, Kafka`);
+
+    expect(parsed.identity.name).toBe("Jordan Ellis");
+    expect(parsed.roles).toHaveLength(1);
+    expect(parsed.roles[0]?.title).toBe("Staff Engineer");
+    expect(parsed.roles[0]?.dates?.start).toBe("2021-03");
+    expect(parsed.roles[0]?.bullets).toHaveLength(1);
+    expect(parsed.skills).toEqual(["TypeScript", "Kafka"]);
+  });
+
+  it("reads European numeric dates and present-tense words", () => {
+    const parsed = parse(`Hans Müller
+hans@example.de
+
+BERUFSERFAHRUNG
+Senior Entwickler, Berlin GmbH
+03/2019 - heute
+- Led a team of 4 engineers`);
+
+    expect(parsed.identity.name).toBe("Hans Müller");
+    expect(parsed.roles).toHaveLength(1);
+    expect(parsed.roles[0]?.dates).toEqual({ start: "2019-03", end: "present", raw: "03/2019 - heute" });
+  });
+
+  it("reads a heading on the second line instead of consuming it as a headline", () => {
+    const parsed = parse(`Jordan Ellis
+EXPERIENCE
+Staff Engineer, Northwind
+2021 - Present
+- Led migration of the ledger service`);
+
+    expect(parsed.identity.headline).toBe("");
+    expect(parsed.roles).toHaveLength(1);
+    expect(parsed.roles[0]?.title).toBe("Staff Engineer");
+  });
+
+  it("reads a date-first layout and keeps the title off the prose", () => {
+    const parsed = parse(`Jordan Ellis
+
+EXPERIENCE
+Mar 2021 - Present
+Staff Software Engineer
+Northwind Payments
+- Led migration cutting p99 from 840ms to 210ms`);
+
+    expect(parsed.roles[0]?.title).toBe("Staff Software Engineer");
+    expect(parsed.roles[0]?.organization).toBe("Northwind Payments");
+    expect(parsed.roles[0]?.bullets).toHaveLength(1);
+  });
+
+  it("keeps prose out of a title when a resume has no bullets and no headings", () => {
+    const parsed = parse(`Jordan Ellis
+jordan@example.com
+Staff Engineer at Northwind Payments
+Mar 2021 - Present
+Led migration cutting p99 from 840ms to 210ms
+Senior Engineer at Acme
+Jun 2017 - Feb 2021
+Rebuilt fraud scoring`);
+
+    expect(parsed.roles).toHaveLength(2);
+    expect(parsed.roles[0]?.title).toBe("Staff Engineer");
+    expect(parsed.roles[1]?.title).toBe("Senior Engineer");
+    for (const role of parsed.roles) {
+      expect(role.title).not.toMatch(/^Led|^Rebuilt/);
+    }
+  });
+
+  it("picks up a one-line 'Skills:' field inside the body", () => {
+    const parsed = parse(`Jordan Ellis
+jordan@example.com
+
+Experience
+Staff Engineer at Northwind (Mar 2021 - Present)
+Led migration cutting p99 from 840ms to 210ms
+
+Skills: TypeScript, Kafka, PostgreSQL`);
+
+    expect(parsed.roles).toHaveLength(1);
+    expect(parsed.skills).toEqual(["TypeScript", "Kafka", "PostgreSQL"]);
+  });
+
+  it("understands creative and translated section headings", () => {
+    const journey = parse(`Jordan Ellis
+
+MY JOURNEY
+Senior Designer - Studio Nine
+2019 - Present
+- Led brand systems for 3 product launches
+
+WHAT I DO
+Brand design, Design systems`);
+
+    expect(journey.roles[0]?.title).toBe("Senior Designer");
+    expect(journey.roles[0]?.bullets).toHaveLength(1);
+    expect(journey.skills).toContain("Brand design");
+  });
+
+  it("does not turn an academic CV's publications into the person's title", () => {
+    const parsed = parse(`Dr. Ada Lovelace
+ada@uni.edu
+
+RESEARCH
+2018 - Present
+Postdoctoral Fellow, MIT
+- Published 12 papers on distributed systems
+
+PUBLICATIONS
+Lovelace A. (2020). Event Sourcing at Scale. VLDB.
+
+EDUCATION
+PhD Computer Science, Stanford, 2018`);
+
+    expect(parsed.identity.name).toBe("Dr. Ada Lovelace");
+    expect(parsed.roles[0]?.title).toBe("Postdoctoral Fellow");
+    expect(parsed.roles[0]?.organization).toBe("MIT");
+  });
+});

@@ -114,7 +114,37 @@ typography, heading treatment and spacing, never in which facts appear:
 A test asserts that switching template leaves the bullet text byte-identical, so a style change
 cannot silently drop content.
 
-## What can be left out of a finished resume
+## Importing a resume that does not match the expected shape
+
+There is no required template. The importer reads PDF, DOCX, Markdown, pasted text and plain text,
+and accommodates the layouts people actually have:
+
+- **Any layout, including Markdown.** `#`, `**` and `-` markers are stripped before parsing, so a
+  Markdown resume parses exactly like its plain-text twin. Symbol bullets work with or without a
+  following space.
+- **Headings in plain English, creative phrasing or another language.** Recognised section labels
+  cover `CAREER HISTORY`, `MY JOURNEY`, `WHAT I DO`, `PROFESSIONAL BACKGROUND`, `RESEARCH`,
+  `PUBLICATIONS`, and the German, French and Spanish equivalents (`BERUFSERFAHRUNG`, `AUSBILDUNG`,
+  `KENNTNISSE`, `EXPÉRIENCE`, `FORMATION`, `COMPÉTENCES`, `EXPERIENCIA`, `FORMACIÓN`, `HABILIDADES`,
+  `PUBLICACIONES`). An unrecognised all-caps heading is kept as a custom section rather than discarded.
+- **No headings at all.** Date-bearing lines become role anchors, and known diagnostics say so.
+- **Dates in any common form.** `Mar 2021 - Present`, `March 2021 to Present`, `2021-Present`,
+  `03/2019 - heute`, `2019/03`, `2019 - 2021`, and en/em dashes. Month names and "present" are read in
+  English, German, French and Spanish.
+- **Title above or below the dates**, `Title, Employer` or `Title — Employer` on one line, employer and
+  city separated, and `Title at Employer`. Prose never becomes a job title: lines that start with an
+  action verb are treated as achievements, not headers.
+- **Contact details anywhere in the header**, and non-ASCII names (`Müller`, `Ó Súilleabháin`).
+- **Inline sections**, such as a single `Skills: TypeScript, Kafka` line.
+
+**What cannot be recovered automatically is reported, never guessed.** The import screen shows every
+diagnostic the parser emits — no name found, no experience heading, no dated roles — so the user sees
+exactly what to add. For scans, image-only PDFs, or documents whose text order is scrambled by a
+two-column or table layout, the route is: paste the text, or choose *Build one* (`/build`) and enter the
+history by hand. That manual path is grounded the same way as an imported resume, so nothing typed is
+invented and nothing parsed is dropped.
+
+
 
 Everything below is reported to the user, not hidden:
 

@@ -1,7 +1,6 @@
 import { z } from "zod";
 import {
-  detectSectionHeading,
-  findVagueness,
+  detectSectionHeading,  findVagueness,
   hasMetric,
   isBulletLine,
   normalizeText,
@@ -68,13 +67,37 @@ function looksLikePersonName(line: string): boolean {
   const words = line.trim().split(/\s+/);
   if (words.length < 2 || words.length > 5) return false;
   if (EMAIL_RE.test(line) || URL_RE.test(line) || PHONE_RE.test(line)) return false;
-  return words.every((w) => /^[A-Z][A-Za-z'’.\-]*$/.test(w));
+  // Unicode letters: "Müller", "Ó Súilleabháin", "Ångström" are real names.
+  return words.every((w) => /^\p{Lu}[\p{L}'’.\-]*$/u.test(w));
+}
+
+/**
+ * Resume prose starts with an action verb ("Led migration cutting p99…"). A title or
+ * employer line does not, so this keeps bullets out of a role header when a resume uses
+ * no bullet markers at all.
+ */
+const ACTION_VERB_START =
+  /^(led|reduce[d]?|built|managed|developed|improved|drove|owned|delivered|created|designed|launched|migrated|implemented|worked|responsible|assisted|helped|supported|maintained|architected|shipped|scaled|established|coordinated|partnered|collaborated)\b/i;
+
+/** Contact lines, sentences and prose are never a role title or employer. */
+function isHeaderCandidate(line: string): boolean {
+  if (EMAIL_RE.test(line) || URL_RE.test(line) || PHONE_RE.test(line)) return false;
+  if (line.length > 90) return false;
+  if (ACTION_VERB_START.test(line.trim())) return false;
+  if (/[.!?]$/.test(line) && line.split(/\s+/).length > 3) return false;
+  return true;
 }
 
 function splitTitleOrg(header: string): { title: string; organization: string } {
   const parts = header.split(ROLE_SPLIT_RE).map((p) => p.trim()).filter(Boolean);
   if (parts.length >= 2) {
     return { title: parts[0] ?? header, organization: parts.slice(1).join(", ") };
+  }
+  // "Staff Engineer, Northwind" — a comma with no separator word is still a title/employer
+  // pair, but only when the second part is not a city ("Austin, TX") or a date.
+  const comma = /^(.*?),\s*(.+)$/.exec(header.trim());
+  if (comma?.[1] && comma[2] && !/\b[A-Z]{2}$/.test(comma[2].trim()) && !/\d/.test(comma[2])) {
+    return { title: comma[1].trim(), organization: comma[2].trim() };
   }
   return { title: header, organization: "" };
 }
@@ -122,9 +145,38 @@ export function parseResume(input: ParseInput): ParsedResume {
   let currentSection = "header";
   let skipUntilNextHeading = false;
 
+  /**
+   * Some resumes write a section as one labelled line ("Skills: TypeScript, Kafka")
+   * instead of a heading. Read the label before heading detection so those values land
+   * in the right section and stop being treated as experience prose.
+   */
+  const inlineSections: string[] = [];
+  const KIND_LABEL =
+    /^(skills?|technical skills|core competencies|technologies|education|experience|professional experience|work experience|projects?|certifications?|languages|summary|profile)\s*[:–-]\s*(.+)$/i;
+  const INLINE_KIND: Record<string, string> = {
+    skill: "skills", "technical skill": "skills", "core competency": "skills", technology: "skills",
+    education: "education", experience: "experience", "professional experience": "experience",
+    "work experience": "experience", project: "projects", certification: "certifications",
+    language: "languages", summary: "summary", profile: "summary",
+  };
+
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
-    if (i === 0 || i === 1) continue;
+    // Line 0 and line 1 are skipped as a header, but a section heading may legitimately be
+    // on line 1 ("Name\nEXPERIENCE"), so only a non-heading line is skipped there.
+    if (i === 0) continue;
+    if (i === 1 && !detectSectionHeading(line.text) && !KIND_LABEL.test(line.text)) continue;
+    const inline = KIND_LABEL.exec(line.text);
+    if (inline?.[2]) {
+      const kind = INLINE_KIND[inline[1]!.toLowerCase().replace(/s$/, "")] ?? INLINE_KIND[inline[1]!.toLowerCase()];
+      if (kind) {
+        inlineSections.push(`${kind}\u0000${inline[2]!.trim()}`);
+        // The line's value moves to the inline list, so exclude the raw line from the
+        // section body or every skill would be read twice ("Skills: TypeScript").
+        sectionOf[i] = "inline";
+        continue;
+      }
+    }
     const heading = detectSectionHeading(line.text);
     if (heading) {
       currentSection = heading.kind;
@@ -175,8 +227,16 @@ export function parseResume(input: ParseInput): ParsedResume {
     identity.name = firstContent.text.trim();
   }
   const nameIdx = firstContent ? lines.indexOf(firstContent) : -1;
-  if (nameIdx >= 0 && lines[nameIdx + 1] && !identity.headline && sectionOf[nameIdx + 1] === "header") {
-    const candidate = lines[nameIdx + 1]!.text;
+  // A heading on line 1 means the resume has no headline line; use line 2 only when it is
+  // ordinary text, otherwise the section label would be reported as the job headline.
+  const headlineLine = nameIdx >= 0 ? lines[nameIdx + 1] : undefined;
+  const headlineIsText =
+    Boolean(headlineLine) &&
+    sectionOf[headlineLine!.index] === "header" &&
+    !detectSectionHeading(headlineLine!.text) &&
+    !KIND_LABEL.test(headlineLine!.text);
+  if (headlineIsText && !identity.headline) {
+    const candidate = headlineLine!.text;
     if (!EMAIL_RE.test(candidate) && !URL_RE.test(candidate) && !PHONE_RE.test(candidate)) {
       identity.headline = candidate;
     }
@@ -230,6 +290,7 @@ export function parseResume(input: ParseInput): ParsedResume {
         if (parseDateRange(prev.text)) break;
         if (sectionOf[prev.index] === "heading") break;
         if (sectionOf[prev.index] !== "experience" && expIndices.length > 0) break;
+        if (!isHeaderCandidate(prev.text)) break;
         block.unshift(prev.text);
       }
       if (block.length >= 2) {
@@ -247,9 +308,33 @@ export function parseResume(input: ParseInput): ParsedResume {
       }
     }
 
+    // Some layouts put the date range first, with the title and employer on the lines below.
+    let skipHeaderLines = 0;
+    if (!title) {
+      const ahead: string[] = [];
+      for (let next = lineIndex + 1; next < lines.length && ahead.length < 2; next += 1) {
+        const line = lines[next]!;
+        if (isBulletLine(line.text) || parseDateRange(line.text)) break;
+        if (sectionOf[next] === "heading") break;
+        if (sectionOf[next] !== "experience" && expIndices.length > 0) break;
+        if (!isHeaderCandidate(line.text)) break;
+        ahead.push(line.text);
+      }
+      if (ahead.length >= 2) {
+        title = ahead[0]!;
+        organization = ahead[1]!;
+        skipHeaderLines = 2;
+      } else if (ahead.length === 1) {
+        const parts = splitTitleOrg(ahead[0]!);
+        title = parts.title;
+        organization = parts.organization;
+        skipHeaderLines = 1;
+      }
+    }
+
     const nextAnchor = anchorIndices[idx + 1];
     const bodyLines: string[] = [];
-    for (let i = lineIndex + 1; i < lines.length; i += 1) {
+    for (let i = lineIndex + 1 + skipHeaderLines; i < lines.length; i += 1) {
       const line = lines[i]!;
       if (sectionOf[i] !== "experience" && expIndices.length > 0) break;
       if (parseDateRange(line.text) && !isBulletLine(line.text)) break;
@@ -292,6 +377,15 @@ export function parseResume(input: ParseInput): ParsedResume {
     }
     flush();
 
+    // A single header line may still hold both fields ("Postdoctoral Fellow, MIT").
+    if (!organization && title) {
+      const parts = splitTitleOrg(title);
+      if (parts.organization) {
+        title = parts.title;
+        organization = parts.organization;
+      }
+    }
+
     const cleanedOrg = splitOrgLocation(organization);
     if (!location && cleanedOrg.location) location = cleanedOrg.location;
     const finalOrg = cleanedOrg.organization || organization;
@@ -313,7 +407,9 @@ export function parseResume(input: ParseInput): ParsedResume {
   }
 
   // ---- skills ------------------------------------------------------------
-  const skillLines = sectionText("skills");
+  const skillLines = sectionText("skills").concat(
+    inlineSections.filter((s) => s.startsWith("skills\u0000")).map((s) => s.slice("skills\u0000".length)),
+  );
   const skillRaw = skillLines.join(", ");
   const skills = Array.from(
     new Set(

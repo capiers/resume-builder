@@ -5,7 +5,20 @@ export interface TextLine {
   blankBefore: boolean;
 }
 
-const BULLET_PREFIX = /^\s*(?:[-*•·▪◦‣–—]|\d{1,2}[.)])\s+/;
+/**
+ * Bullet markers, with or without a trailing space. A Markdown list item is "- text" but
+ * a pasted web page often gives "-text", and requiring the space silently turned every
+ * bullet into body text.
+ */
+/**
+ * Bullet markers. Symbol bullets and Markdown allow no space after the marker; a numeric
+ * marker needs one, so a line starting "2021. Led the migration" keeps its year.
+ */
+const BULLET_PREFIX = /^\s*(?:[-*•·▪◦‣]\s*|\d{1,2}[.)]\s+)/;
+
+/** Markdown heading / emphasis markers, stripped so "### Staff Engineer" reads as a title. */
+const MARKDOWN_PREFIX = /^\s*(?:#{1,6}\s*|>\s*|\*\*|__)/;
+const MARKDOWN_SUFFIX = /(?:\*\*|__)\s*$/;
 
 export function normalizeText(raw: string): string {
   return raw
@@ -13,23 +26,41 @@ export function normalizeText(raw: string): string {
     .replace(/\u00a0/g, " ")
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201c\u201d]/g, '"')
-    .replace(/[\u2013\u2014]/g, "-")
+    // Normalise every dash-like character, including the ones Word inserts.
+    .replace(/[\u2013\u2014\u2012\u2212]/g, "-")
     .replace(/[ \t]+/g, " ")
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 
+/**
+ * Remove Markdown decoration from one line while keeping its text, so a Markdown resume
+ * parses exactly like the plain-text version of the same document.
+ */
+export function stripMarkdown(line: string): string {
+  let text = line.replace(MARKDOWN_PREFIX, "").trim();
+  text = text.replace(MARKDOWN_SUFFIX, "").trim();
+  // A whole line wrapped in single emphasis markers is running text, not a bullet:
+  // "*Mar 2021 - Present*" must stay a date line.
+  if (/^[*_][^*_].*[^*_][*_]$/.test(text) && text.length > 2) {
+    text = text.slice(1, -1).trim();
+  }
+  return text;
+}
+
 export function toLines(normalized: string): TextLine[] {
   const result: TextLine[] = [];
   let blankBefore = true;
   for (const raw of normalized.split("\n")) {
+    // Horizontal rules carry no content and would otherwise look like a heading.
+    if (/^\s*(?:[-*_]\s*){3,}$/.test(raw)) continue;
     const text = raw.trim();
     if (!text) {
       blankBefore = true;
       continue;
     }
-    result.push({ index: result.length, text, blankBefore });
+    result.push({ index: result.length, text: stripMarkdown(text), blankBefore });
     blankBefore = false;
   }
   return result;
@@ -46,23 +77,62 @@ export function isBulletLine(line: string): boolean {
 const SECTION_KEYWORDS: Array<{ kind: string; patterns: RegExp[] }> = [
   {
     kind: "summary",
-    patterns: [/^(professional\s+)?(summary|profile|objective|about( me)?|executive summary)$/i],
+    patterns: [
+      /^(professional\s+|career\s+|personal\s+)?(summary|profile|objective|about( me)?|executive summary)$/i,
+      /^(profile|summary)\s*(&|and)?\s*(objective|statement)$/i,
+      /^(berufliches\s+profil|profil|zusammenfassung|kurzprofil)$/i,
+      /^(profil|résumé|resume)$/i,
+    ],
   },
   {
     kind: "experience",
     patterns: [
       /^(professional\s+|work\s+|employment\s+|relevant\s+)?(experience|history)$/i,
       /^(work\s+)?history$/i,
-      /^career (summary|history)$/i,
+      /^career (summary|history|highlights)$/i,
+      /^(current|previous)\s+(position|role)s?$/i,
+      /^(berufserfahrung|beruflicher\s+werdegang|werdegang|arbeitserfahrung|tätigkeiten)$/i,
+      /^(expérience|expériences)\s*(professionnelle?s?)?$/i,
+      /^(experiencia|experiencia\s+profesional|trayectoria)$/i,
+      /^(ervaring|werkervaring)$/i,
+      // A creative heading only counts when it is clearly about work history.
+      /^(my\s+)?(journey|background|what i('| ha)ve done|track record|career)$/i,
     ],
   },
-  { kind: "education", patterns: [/^education( and training)?$/i, /^academic background$/i] },
-  { kind: "skills", patterns: [/^(technical\s+|core\s+)?(skills|competencies|expertise|technologies)$/i] },
-  { kind: "projects", patterns: [/^(selected\s+|key\s+)?projects$/i, /^portfolio$/i] },
-  { kind: "certifications", patterns: [/^(certifications?|licenses?)( and certifications)?$/i] },
-  { kind: "awards", patterns: [/^(awards?|honors?|achievements?|recognitions?)$/i] },
-  { kind: "publications", patterns: [/^(publications?|papers?|patents?|research)$/i] },
-  { kind: "languages", patterns: [/^languages$/i] },
+  { kind: "education", patterns: [/^education( and training)?$/i, /^academic background$/i, /^(ausbildung|bildungsweg|studium)$/i, /^(formation|études)$/i, /^(formación|educación)$/i] },
+  {
+    kind: "skills",
+    patterns: [
+      /^(technical\s+|core\s+|key\s+|professional\s+)?(skills|competencies|competences|expertise|technologies|stack)$/i,
+      /^tools?\s*(&|and)?\s*(technologies|tech)$/i,
+      /^(what i do|areas of expertise|proficiencies)$/i,
+      /^(kenntnisse|fähigkeiten|kompetenzen|technologien)$/i,
+      /^(compétences|compétences\s+techniques)$/i,
+      /^(habilidades|conocimientos|competencias)$/i,
+    ],
+  },
+  { kind: "projects", patterns: [/^(selected\s+|key\s+|side\s+)?projects$/i, /^portfolio$/i, /^personal\s+projects$/i, /^(projekte|projets|proyectos)$/i] },
+  {
+    kind: "certifications",
+    patterns: [
+      /^(certifications?|licenses?|licences?)( and certifications)?$/i,
+      /^(professional\s+)?(development|certifications?)$/i,
+      /^(zertifikate|zertifizierungen)$/i,
+      /^(certifications?|certificats)$/i,
+      /^(certificaciones)$/i,
+    ],
+  },
+  { kind: "awards", patterns: [/^(awards?|honors?|honours?|achievements?|recognitions?|accomplishments?)$/i, /^(auszeichnungen)$/i, /^(distinctions)$/i] },
+  {
+    kind: "publications",
+    patterns: [
+      /^(publications?|papers?|patents?|research|research\s+(interests|output))$/i,
+      /^(journal\s+articles?|conference\s+papers?|talks|presentations)$/i,
+      /^(publikationen|veröffentlichungen)$/i,
+      /^(publications|travaux)$/i,
+    ],
+  },
+  { kind: "languages", patterns: [/^(languages?|sprachen|langues|idiomas)$/i] },
 ];
 
 /**
@@ -92,6 +162,25 @@ export function detectSectionHeading(line: string): { kind: string; label: strin
 const MONTHS =
   "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 
+/** Month names in the languages people actually paste, mapped to their number. */
+const MONTH_NAMES: Array<[RegExp, number]> = [
+  [/^(jan|januar|janvier|enero|januari)/i, 1],
+  [/^(feb|februar|février|fevrier|febrero|februari)/i, 2],
+  [/^(mar|märz|maerz|mars|marzo|maart)/i, 3],
+  [/^(apr|april|avril|abril)/i, 4],
+  [/^(may|mai|mayo|mei)/i, 5],
+  [/^(jun|juni|juin|junio)/i, 6],
+  [/^(jul|juli|juillet|julio)/i, 7],
+  [/^(aug|august|août|aout|agosto)/i, 8],
+  [/^(sep|sept|september|septembre|septiembre)/i, 9],
+  [/^(oct|okt|oktober|octobre|octubre)/i, 10],
+  [/^(nov|november|novembre|noviembre)/i, 11],
+  [/^(dec|dez|dezember|décembre|decembre|diciembre)/i, 12],
+];
+
+/** "present" in the languages a resume may be written in. */
+const PRESENT_WORDS = "present|current|now|heute|jetzt|actuel|aujourd'hui|actualidad|actual|heden";
+
 export interface DateMatch {
   start: string;
   end: string;
@@ -102,11 +191,15 @@ export interface DateMatch {
 }
 
 const YEAR = "(?:19|20)\\d{2}";
-// A date token is either "Mon YYYY" or a bare year; the month must stay attached
-// to its year or the range separator would be matched inside the month group.
-const DATE_TOKEN = `(?:(?:${MONTHS})\\.?\\s*${YEAR}|${YEAR}(?:-\\d{2})?)`;
+/**
+ * A date token is one of:
+ *   Mon YYYY · YYYY-MM · MM/YYYY · YYYY/MM · YYYY
+ * The numeric forms matter for European resumes, where "03/2019 - heute" is the norm and
+ * the old pattern found no roles at all.
+ */
+const DATE_TOKEN = `(?:(?:${MONTHS})\\.?\\s*${YEAR}|${YEAR}-\\d{2}|\\d{1,2}/${YEAR}|${YEAR}/\\d{1,2}|${YEAR})`;
 const DATE_RANGE_RE = new RegExp(
-  `(${DATE_TOKEN})\\s*(?:-|to|through|until)\\s*(present|current|now|${DATE_TOKEN})`,
+  `(${DATE_TOKEN})\\s*(?:-|to|through|until|bis)\\s*(${PRESENT_WORDS}|${DATE_TOKEN})`,
   "i",
 );
 
@@ -119,7 +212,7 @@ export function parseDateRange(text: string): DateMatch | null {
   const startIndex = match.index;
   return {
     start: toYearMonth(startRaw),
-    end: /present|current|now/i.test(endRaw) ? "present" : toYearMonth(endRaw),
+    end: new RegExp(`^(?:${PRESENT_WORDS})$`, "i").test(endRaw.trim()) ? "present" : toYearMonth(endRaw),
     matched,
     startIndex,
     endIndex: startIndex + matched.length,
@@ -129,15 +222,15 @@ export function parseDateRange(text: string): DateMatch | null {
 
 export function toYearMonth(token: string): string {
   const year = new RegExp(YEAR).exec(token)?.[0] ?? "";
-  const monthNames = [
-    "jan", "feb", "mar", "apr", "may", "jun",
-    "jul", "aug", "sep", "oct", "nov", "dec",
-  ];
-  const lower = token.toLowerCase();
-  const monthIdx = monthNames.findIndex((m) => lower.startsWith(m));
-  const slash = /(\d{1,2})\/(\d{4})/.exec(token);
-  if (slash) return `${slash[2]}-${(slash[1] ?? "1").padStart(2, "0")}`;
-  return monthIdx >= 0 ? `${year}-${String(monthIdx + 1).padStart(2, "0")}` : year;
+  const lower = token.toLowerCase().trim();
+  const month = MONTH_NAMES.find(([re]) => re.test(lower))?.[1];
+  if (month) return `${year}-${String(month).padStart(2, "0")}`;
+  // MM/YYYY (European) versus YYYY/MM (ISO-ish).
+  const euro = /^(\d{1,2})\/(\d{4})$/.exec(lower);
+  if (euro) return `${euro[2]}-${euro[1]!.padStart(2, "0")}`;
+  const iso = /^(\d{4})\/(\d{1,2})$/.exec(lower);
+  if (iso) return `${iso[1]}-${iso[2]!.padStart(2, "0")}`;
+  return year;
 }
 
 export function rangeToLabel(start: string, end: string): string {
