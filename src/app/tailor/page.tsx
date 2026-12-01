@@ -18,7 +18,8 @@ import {
 import { ResumeDocument } from "@/components/resume-document";
 import { EmptyState, PageHeader } from "@/components/ui";
 import type { CoverageMatrix, JobPostingSpec } from "@/lib/schemas/job";
-import type { ProvenanceMapEntry, TailoredResume } from "@/lib/schemas/tailored";
+import type { ProvenanceMapEntry, ResumeStyle, TailoredResume } from "@/lib/schemas/tailored";
+import { STYLE_LABELS } from "@/lib/schemas/tailored";
 
 interface VerificationFinding {
   severity: "critical" | "high" | "medium";
@@ -63,6 +64,7 @@ export default function TailorPage() {
 
   const [targetLength, setTargetLength] = useState<"one_page" | "two_page" | "full_cv">("one_page");
   const [layout, setLayout] = useState<"chronological" | "skills_highlighted">("chronological");
+  const [style, setStyle] = useState<ResumeStyle>("classic");
   const [result, setResult] = useState<TailorResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,7 +143,7 @@ export default function TailorPage() {
       const data = await api<TailorResponse>("/api/tailor", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ targetLength, layout }),
+        body: JSON.stringify({ targetLength, layout, style }),
       });
       setResult(data);
       setCoverage(data.resume.coverage);
@@ -427,6 +429,18 @@ export default function TailorPage() {
               <option value="chronological">Chronological</option>
               <option value="skills_highlighted">Skills first</option>
             </select>
+            <select
+              aria-label="Resume style"
+              value={style}
+              onChange={(event) => setStyle(event.target.value as ResumeStyle)}
+              style={{ width: 210 }}
+            >
+              {(Object.keys(STYLE_LABELS) as ResumeStyle[]).map((key) => (
+                <option key={key} value={key}>
+                  {STYLE_LABELS[key]}
+                </option>
+              ))}
+            </select>
             <button className="button primary" onClick={tailor} disabled={busy || !job}>
               {busy ? <span className="spin" /> : <IconCheck size={15} />}
               {busy ? "Building" : result ? "Rebuild" : "Build resume"}
@@ -536,6 +550,15 @@ export default function TailorPage() {
                         </span>
                       )}
                       <span className="badge neutral">{LENGTH_LABEL[result.resume.targetLength]}</span>
+                      <span className="badge neutral">{STYLE_LABELS[result.resume.style].split(" (")[0]}</span>
+                      {result.resume.omitted.bullets > 0 && (
+                        <span
+                          className="badge warn"
+                          title="Achievement lines left out to fit the chosen length"
+                        >
+                          {result.resume.omitted.bullets} of {result.resume.omitted.totalBullets} lines shown
+                        </span>
+                      )}
                       {result.lint.pageEstimate > 0 && (
                         <span className="badge neutral">
                           ~{result.lint.pageEstimate} page{result.lint.pageEstimate === 1 ? "" : "s"}

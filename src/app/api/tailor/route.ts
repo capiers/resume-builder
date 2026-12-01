@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { tailorResume } from "@/lib/workers/resume-tailor";
+import { ResumeStyleSchema } from "@/lib/schemas/tailored";
 import { tailorResumeWithModel } from "@/lib/workers/ai-tailor";
 import { layoutLint, renderMarkdown } from "@/lib/workers/renderer";
 import { verifyArtifact } from "@/lib/workers/artifact-check";
@@ -16,6 +17,7 @@ export const maxDuration = 150;
 const OptionsSchema = z.object({
   targetLength: z.enum(["one_page", "two_page", "full_cv"]).default("one_page"),
   layout: z.enum(["chronological", "skills_highlighted"]).default("chronological"),
+  style: ResumeStyleSchema,
   useDeterministic: z.boolean().default(false),
 });
 
@@ -32,7 +34,11 @@ export async function POST(request: Request): Promise<Response> {
   const raw = (await request.json().catch(() => ({}))) as unknown;
   const options = OptionsSchema.parse(raw ?? {});
   const recorder = new PipelineRecorder();
-  const tailorOptions = { targetLength: options.targetLength, layout: options.layout };
+  const tailorOptions = {
+    targetLength: options.targetLength,
+    layout: options.layout,
+    style: options.style,
+  };
 
   try {
     let result: {

@@ -180,6 +180,7 @@ export async function tailorResumeWithModel(input: {
   const options: TailorOptions = {
     targetLength: input.options?.targetLength ?? "one_page",
     layout: input.options?.layout ?? "chronological",
+    style: input.options?.style ?? "classic",
   };
 
   const user = [
@@ -235,6 +236,7 @@ export async function tailorResumeWithModel(input: {
   const roleOut: TailoredRole[] = [];
   let used = 0;
   const budget = BULLET_BUDGET[options.targetLength];
+  const totalProfileBullets = profile.roles.reduce((n, r) => n + r.bullets.length, 0);
 
   for (const generated of data.roles) {
     if (used >= budget) break;
@@ -353,6 +355,11 @@ export async function tailorResumeWithModel(input: {
   }
 
   const notes: string[] = [];
+  if (telemetry.finishReason === "length") {
+    notes.push(
+      "The model hit its output limit, so this resume may be missing achievements. Rebuild, or choose Full CV, to include everything.",
+    );
+  }
   if (dropped.length > 0) {
     notes.push(
       `${dropped.length} line(s) were rewritten by the model but rejected by the grounding guard because they introduced facts not in your profile.`,
@@ -390,6 +397,19 @@ export async function tailorResumeWithModel(input: {
     ),
     education: profile.education.map((e) => `${e.credential}${e.institution ? `, ${e.institution}` : ""}`),
     certifications: profile.certifications.map((c) => c.name),
+    style: options.style,
+    // Carried through verbatim: dropping them would lose things the candidate wrote.
+    extras: {
+      projects: profile.projects.map((p) => [p.name, p.description].filter(Boolean).join(" — ")),
+      awards: profile.awards,
+      publications: profile.publications,
+    },
+    omitted: {
+      bullets: Math.max(0, totalProfileBullets - used),
+      roles: Math.max(0, profile.roles.length - roleOut.length),
+      totalBullets: totalProfileBullets,
+      totalRoles: profile.roles.length,
+    },
     coverage,
     gaps,
     notes,
