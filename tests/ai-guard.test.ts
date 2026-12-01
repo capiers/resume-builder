@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { critiqueResumeWithModel } from "@/lib/workers/ai-critic";
 import { tailorResumeWithModel, extractedNamedTerms } from "@/lib/workers/ai-tailor";
 import { questionWithModel } from "@/lib/workers/ai-questioner";
@@ -9,6 +9,16 @@ import { extractJobSpec } from "@/lib/workers/job-fetcher";
 import { SAMPLE_JOB, SAMPLE_RESUME } from "./fixtures";
 import { tailorResume } from "@/lib/workers/resume-tailor";
 import { verifyArtifact } from "@/lib/workers/artifact-check";
+import { useFakeProviderKey } from "./helpers";
+
+// Every call here is mocked, but the client still needs a key file to exist.
+let keyCleanup: () => Promise<void>;
+beforeAll(async () => {
+  keyCleanup = (await useFakeProviderKey()).cleanup;
+});
+afterAll(async () => {
+  await keyCleanup?.();
+});
 
 const { profile } = buildProfile({ parsed: parseResume({ text: SAMPLE_RESUME, sourceLabel: "text:test" }) });
 const job = extractJobSpec({ text: SAMPLE_JOB, id: "job.guard" });

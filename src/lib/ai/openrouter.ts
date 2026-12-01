@@ -1,6 +1,27 @@
 import type { z } from "zod";
 import { MissingKeyError, KeyFileError, redact, resolveKey } from "./keys";
 import { estimateCost, modelFor, type ReasoningStage } from "./models";
+import { describeRedaction, redactText, restoreText } from "../privacy/redact";
+import { loadContacts } from "../privacy/vault";
+import type { ContactInfo } from "../privacy/contacts";
+
+/**
+ * Walk a parsed model result and restore redacted values in every string it contains.
+ * Done on the validated object rather than the raw text so schema validation still sees
+ * the model's actual output.
+ */
+function restoreDeep<T>(value: T, restore: (text: string) => string): T {
+  if (typeof value === "string") return restore(value) as unknown as T;
+  if (Array.isArray(value)) return value.map((item) => restoreDeep(item, restore)) as unknown as T;
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = restoreDeep(item, restore);
+    }
+    return out as T;
+  }
+  return value;
+}
 
 /**
  * The one place the app talks to a model provider.
@@ -71,6 +92,11 @@ interface ChatOptions<T extends z.ZodTypeAny> {
   /** Model override for tests and one-off escalations. */
   model?: { provider: string; model: string };
   fetchImpl?: typeof fetch;
+  /**
+   * Contact details to strip before sending. Defaults to the local vault. Passing `null`
+   * disables redaction, which only tests should do.
+   */
+  contacts?: Partial<ContactInfo> | null;
 }
 
 interface RawCompletion {
@@ -230,6 +256,8 @@ async function callOpenRouter(
 export async function completeJson<T extends z.ZodTypeAny>(options: ChatOptions<T>): Promise<{
   data: z.infer<T>;
   telemetry: ModelTelemetry;
+  /** What was removed before the request, so the UI can say so. */
+  redaction?: { counts: Record<string, number>; note: string };
 }> {
   const choice = options.model ?? modelFor(options.stage);
   const maxTokens = options.maxTokens ?? 3000;
@@ -238,9 +266,20 @@ export async function completeJson<T extends z.ZodTypeAny>(options: ChatOptions<
   const repairAttempts = options.repairAttempts ?? 1;
   const fetchImpl = options.fetchImpl ?? fetch;
 
+  // The vault is read here rather than passed down, so a new contact detail takes effect
+  // on the very next call without touching any worker.
+  const contacts =
+    options.contacts === null ? null : (options.contacts ?? (await loadContacts().catch(() => ({}))));
+  const redacted = contacts ? redactText(options.user, contacts) : null;
+  const userContent = redacted ? redacted.text : options.user;
+  const restore = (value: string) => (redacted && redacted.map ? restoreText(value, redacted.map) : value);
+
   const messages: ChatMessage[] = [
-    { role: "system", content: `${options.system}\n\nRespond with a single JSON object and nothing else. No prose, no markdown fences.` },
-    { role: "user", content: options.user },
+    {
+      role: "system",
+      content: `${options.system}\n\nRespond with a single JSON object and nothing else. No prose, no markdown fences.`,
+    },
+    { role: "user", content: userContent },
   ];
 
   let lastError = "";
@@ -282,8 +321,19 @@ export async function completeJson<T extends z.ZodTypeAny>(options: ChatOptions<
 
     const parsed = options.schema.safeParse(candidate);
     if (parsed.success) {
+      // Put real contact details back into anything the model echoed, so redaction is
+      // invisible downstream while the model itself never saw them.
+      const restored = redacted && Object.keys(redacted.map).length
+        ? (restoreDeep(parsed.data, restore) as z.infer<T>)
+        : parsed.data;
       // Report the accumulated usage so a repaired call still shows its true cost.
-      return { data: parsed.data, telemetry: telemetryTotal ?? result.telemetry };
+      return {
+        data: restored,
+        telemetry: telemetryTotal ?? result.telemetry,
+        redaction: redacted
+          ? { counts: redacted.counts, note: describeRedaction(redacted.counts) }
+          : undefined,
+      };
     }
 
     const issues = parsed.error.issues

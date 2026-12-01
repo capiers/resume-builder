@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "@/components/client";
 import { IconAlert, IconCheckCircle, IconGauge, IconInfo, IconRefresh, IconShield } from "@/components/icons";
 import { PageHeader } from "@/components/ui";
+import { ContactVault } from "@/components/contact-vault";
 
 interface ModelChoice {
   provider: string;
@@ -84,6 +85,12 @@ export default function SettingsPage() {
           {error}
         </div>
       )}
+
+      {/* Contact details are independent of AI settings, so they stay visible even when a
+          provider key is missing — which is exactly when a user comes looking. */}
+      <div className="stack mb-16">
+        <ContactVault />
+      </div>
 
       {data && (
         <div className="stack">

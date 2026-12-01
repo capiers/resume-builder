@@ -256,7 +256,7 @@ budgets, layout options, and DOCX/PDF byte validity.
 | Parser + profile + Q&A loop | Done |
 | Job URL pipeline + matching | Done |
 | Critic + tailor + renderer | Done |
-| Evaluation and guardrails | Done (121 tests) |
+| Evaluation and guardrails | Done (147 tests) |
 
 ## Deliberately not included yet
 
@@ -269,13 +269,34 @@ pretend to offer them:
 - Optional role researcher (external company research)
 - Master "brag / evidence vault" beyond the running profile
 
-**Redaction** exists as a real but narrow feature: `POST /api/workspace {redact: true}` returns a
-copy of the workspace with name, email, phone, location, and links replaced, leaving the stored
-workspace untouched.
+**Redaction** is applied automatically to every outbound model request, not on demand.
 
-**Known limitation:** reasoning steps now send resume and job text to the model provider, and
-redaction is **not** yet applied to that outbound payload. The model needs the actual achievements and
-numbers to critique or rewrite them, so redacting bodies wholesale would defeat the purpose — but a
-contact-detail redaction pass before the request would be a sensible safeguard and is not implemented.
-Treat this app as sending your resume text to whichever provider you configure.
+The **contact vault** lives in one local file (`%APPDATA%\ResumeIntelligence\contacts.json`,
+override with `RESUME_INTEL_CONTACTS_PATH`) holding name, email, phone, mobile, postal address and
+links. It serves two purposes: it is the source of the header on every generated resume, and it is the
+list of literals stripped before a request leaves the process. Edit it in **Settings → Contact
+details**, or with the script:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/contacts.ps1 -Action show
+powershell -ExecutionPolicy Bypass -File scripts/contacts.ps1 -Action set -Email me@example.com -Phone "(415) 555-0142"
+powershell -ExecutionPolicy Bypass -File scripts/contacts.ps1 -Action preview   # what a model would receive
+```
+
+Redaction is **reversible**: each match becomes a token (`⟦EMAIL1⟧`), the model reasons over tokens,
+and the real values are restored into its output before anything is stored or exported. So the model
+never sees your details and the resume you get back still has them.
+
+Pattern detection runs alongside the vault, so an email or phone the vault does not know about — a
+reference's address, a client's number in a bullet — is still removed. Deliberately conservative:
+
+- a digit run next to a unit or currency (`840ms`, `$18M`, `4.2%`, `99.99%`) is a metric, never a phone;
+- a "City, ST" pair only counts as an address when it carries a real postcode, because otherwise it
+  matches `TypeScript, Go` and deletes the skills section — this was found in a live run and is now a
+  regression test;
+- nothing matches across a line break.
+
+Verified on a real OpenRouter call: the outgoing body contained none of the name, email, phone or
+address, while `840ms` survived intact and the critique still score 70.
+
 
