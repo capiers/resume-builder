@@ -1,42 +1,36 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/components/client";
-import { useProfile } from "@/components/profile-context";
+import { postResume, toIntakeView, type IngestResponse } from "@/components/ingest";
+import { setCurrentProfileId, useProfile } from "@/components/profile-context";
 import { Tip } from "@/components/tip";
+import { EmptyState, PageHeader } from "@/components/ui";
 import {
   IconArrowRight,
   IconCheckCircle,
+  IconClose,
   IconFile,
   IconInfo,
   IconPencil,
   IconPlus,
-  IconSparkles,
-  IconTarget,
+  IconUpload,
+  IconUser,
 } from "@/components/icons";
-import { PageHeader } from "@/components/ui";
 
 /**
- * The guided start, and the first thing a new person sees.
+ * The first screen, and the only one that belongs to nobody.
  *
- * On a shared machine this is the screen that decides *who* you are before anything else
- * happens: it lists the existing profiles so a returning user can pick theirs, and offers a
- * create button so a new one can start immediately. Only once a profile is in hand does it
- * offer the three ways to build a resume — an existing file, a form, or questions.
+ * It is deliberately not tied to a profile: importing a resume is how a profile comes into
+ * existence, so asking the user to pick one first is backwards. Uploading here reads the file
+ * and shows what was found without touching any stored profile, then creates a profile for the
+ * person the resume names.
  *
- * There is no default profile, so with none chosen the screen never pretends otherwise.
+ * A returning user reaches their own work by an explicit click in the list below. Whichever
+ * profiles already exist — on this machine, one called "Craig Pierson" — are not anyone's
+ * default and play no part here until a person is chosen.
  */
-
-type Path = "import" | "scratch" | "guided";
-
-interface Snapshot {
-  profile?: { identity?: { name?: string }; roles?: unknown[] };
-  job?: unknown;
-  resume?: unknown;
-  resumes?: unknown[];
-  activeResumeId?: string;
-}
 
 interface ProfileRow {
   id: string;
@@ -44,320 +38,427 @@ interface ProfileRow {
   color: string;
   candidateName: string;
   resumeCount: number;
+  hasProfile: boolean;
+  missing: string[];
 }
+
+const ACCEPTED = ".pdf,.docx,.txt,.md";
 
 export default function StartPage() {
   const router = useRouter();
-  const { profileId, setProfile, ready } = useProfile();
-  const [state, setState] = useState<Snapshot>({});
-  const [loaded, setLoaded] = useState(false);
-  const [chosen, setChosen] = useState<Path | null>(null);
-  const [profiles, setProfiles] = useState<ProfileRow[]>([]);
-  const [newName, setNewName] = useState("");
-  const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { profileId, setProfile } = useProfile();
+  const inputRef = useRef<HTMLInputElement>(null);
 
-  const load = useCallback(async () => {
-    // The profile list is readable without a profile, and is what a new person needs first.
+  const [profiles, setProfiles] = useState<ProfileRow[]>([]);
+  const [file, setFile] = useState<File | null>(null);
+  const [text, setText] = useState("");
+  const [showPaste, setShowPaste] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<IngestResponse | null>(null);
+  const [profileName, setProfileName] = useState("");
+  const [scratchName, setScratchName] = useState("");
+  const [creating, setCreating] = useState(false);
+
+  const loadProfiles = useCallback(async () => {
     try {
       const list = await api<{ ok: boolean; profiles: ProfileRow[] }>("/api/profiles");
       setProfiles(list.profiles ?? []);
     } catch {
       setProfiles([]);
     }
-
-    // With no profile chosen there is no workspace to read. That is a normal first-run state,
-    // not an error, so it resolves to an empty snapshot quietly.
-    if (!profileId) {
-      setState({});
-      setLoaded(true);
-      return;
-    }
-    try {
-      const data = await api<{ ok: boolean; state: Snapshot }>("/api/workspace");
-      setState(data.state ?? {});
-    } catch {
-      setState({});
-    } finally {
-      setLoaded(true);
-    }
-  }, [profileId]);
+  }, []);
 
   useEffect(() => {
-    void load();
-  }, [load, profileId]);
+    void loadProfiles();
+  }, [loadProfiles]);
 
-  async function createProfile() {
-    const name = newName.trim();
-    if (!name) return;
-    setCreating(true);
+  function acceptFile(next: File | null) {
+    setFile(next);
+    setPreview(null);
     setError(null);
+    if (next) setText("");
+  }
+
+  /**
+   * Read the resume without saving it.
+   *
+   * `preview` mode is enforced by the route rather than by simply leaving the profile out of
+   * the header: a profile may well be open in the sidebar, and it must not receive someone
+   * else's resume merely because a file was dropped on the start screen.
+   */
+  async function readResume() {
+    setBusy(true);
+    setError(null);
+    setPreview(null);
     try {
-      const data = await api<{ ok: boolean; profile: { id: string; name: string } }>("/api/profiles", {
-        method: "POST",
-        body: JSON.stringify({ name }),
-      });
-      setNewName("");
-      setProfile(data.profile.id);
-      await load();
+      const response = await postResume({ file, text, mode: "preview" });
+      setPreview(response);
+      // Prefilled so creating the profile is one click, and editable because a detected name
+      // can be wrong or missing.
+      setProfileName((current) => current || response.preview?.suggestedName || "");
     } catch (err) {
       setError((err as Error).message);
     } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Create the profile the resume describes, save the resume into it, and open it. */
+  async function createFromResume() {
+    if (!preview) return;
+    setCreating(true);
+    setError(null);
+    try {
+      const name = profileName.trim() || preview.preview?.suggestedName || "My profile";
+      const created = await api<{ ok: boolean; profile: { id: string; name: string } }>("/api/profiles", {
+        method: "POST",
+        body: JSON.stringify({ name }),
+      });
+      // Switching writes the id to storage, which is where the api helper reads the workspace
+      // header from, so the save below lands in the profile just made.
+      setProfile(created.profile.id);
+      setCurrentProfileId(created.profile.id);
+
+      await postResume({ file, text, intent: "new" });
+      router.push("/profile");
+    } catch (err) {
+      setError((err as Error).message);
       setCreating(false);
     }
   }
 
-  const hasProfile = Boolean(state.profile);
-  const hasResume = Boolean(state.resume);
-  const hasJob = Boolean(state.job);
-  const resumeCount = state.resumes?.length ?? 0;
-  const activeProfileName =
-    profiles.find((p) => p.id === profileId)?.name ?? state.profile?.identity?.name ?? "your profile";
+  /** An empty profile, for someone with no resume file to upload yet. */
+  async function createScratch() {
+    const name = scratchName.trim() || profileName.trim();
+    if (!name) return;
+    setCreating(true);
+    setError(null);
+    try {
+      const created = await api<{ ok: boolean; profile: { id: string; name: string } }>("/api/profiles", {
+        method: "POST",
+        body: JSON.stringify({ name }),
+      });
+      setProfile(created.profile.id);
+      setCurrentProfileId(created.profile.id);
+      router.push("/build");
+    } catch (err) {
+      setError((err as Error).message);
+      setCreating(false);
+    }
+  }
 
-  const paths: Array<{
-    id: Path;
-    title: string;
-    desc: string;
-    best: string;
-    icon: React.ReactNode;
-    go: () => void;
-    cta: string;
-  }> = [
-    {
-      id: "import",
-      title: "I already have a resume",
-      desc:
-        "Upload a PDF, Word or Markdown file, or paste the text. We read it, keep every claim traceable to your own words, and ask you about anything that looks thin.",
-      best: "Fastest if your resume is roughly up to date.",
-      icon: <IconFile size={16} />,
-      cta: "Import my resume",
-      go: () => router.push("/import"),
-    },
-    {
-      id: "scratch",
-      title: "I don't have one",
-      desc:
-        "Type your roles and achievements into a short form. Nothing is invented — if you leave a number out, it stays out rather than being estimated for you.",
-      best: "Best if you are starting from nothing.",
-      icon: <IconPencil size={16} />,
-      cta: "Build it from scratch",
-      go: () => router.push("/build"),
-    },
-    {
-      id: "guided",
-      title: "Ask me questions",
-      desc:
-        "Answer a handful of targeted questions about what you did and the results you got. The questions are ranked by what would most improve your resume.",
-      best: "Best when you know your work but struggle to write it down.",
-      icon: <IconSparkles size={16} />,
-      cta: "Start the questions",
-      go: () => router.push("/build?mode=guided"),
-    },
-  ];
+  /** Enter an existing profile. Only an explicit click makes one active. */
+  function continueProfile(id: string) {
+    setProfile(id);
+    setCurrentProfileId(id);
+    router.push("/profiles");
+  }
+
+  const view = toIntakeView(preview);
+  const readyToRead = Boolean(file) || text.trim().length >= 40;
 
   return (
     <>
       <PageHeader
         step="Start"
-        title={!profileId ? "Create a resume" : hasProfile ? "What would you like to do next?" : "Add a resume to this profile"}
-        description={
-          !profileId
-            ? "This app keeps each person's career history in their own profile. Tell us who you are below, then choose how to build your first resume."
-            : hasProfile
-              ? "You already have a profile here. Pick up where you left off, or start a new resume for a different job."
-              : "Three ways to get started. Choose the one that matches what you have — you can switch later, and nothing is lost."
-        }
+        title="Create a profile from your resume."
+        description="Upload the resume you already have. We read it, show you exactly what was found, and start a profile for the person named in it. Nothing is invented, and no other profile is touched."
       />
 
-      {loaded && hasProfile && (
-        <div className="alert good mb-16" role="status">
-          <IconCheckCircle size={13} />
-          <span>
-            <strong>{state.profile?.identity?.name || "Your profile"}</strong> is set up
-            {state.profile?.roles?.length ? ` with ${state.profile.roles.length} role${state.profile.roles.length === 1 ? "" : "s"}` : ""}
-            {resumeCount > 0 ? ` and ${resumeCount} resume${resumeCount === 1 ? "" : "s"}` : ""}.
-            {hasJob && hasResume
-              ? " You have a tailored resume ready to review or export."
-              : hasJob
-                ? " A target job is loaded — the next step is tailoring."
-                : " The next step is choosing a target job."}
-          </span>
+      {error && (
+        <div className="alert bad mb-16" role="alert">
+          <strong>That did not work.</strong> {error}
         </div>
       )}
 
-      {/* Who you are comes first. On a shared machine this is the screen that decides whose
-          data you are about to work on, so it is never skipped or assumed. */}
-      {ready && !profileId && (
-        <section className="card mb-16" aria-labelledby="choose-profile">
+      <div className="split">
+        <section className="card" aria-labelledby="upload-heading">
           <div className="card-head">
-            <span className="card-title" id="choose-profile">
-              Who are you?
+            <span className="card-title" id="upload-heading">
+              <IconUpload size={15} />
+              Your resume
             </span>
+            {file && (
+              <span className="file-pill">
+                {file.name}
+                <button type="button" onClick={() => acceptFile(null)} aria-label={`Remove ${file.name}`}>
+                  <IconClose size={12} />
+                </button>
+              </span>
+            )}
           </div>
-          <div className="card-body">
-            <p className="hint mb-16">
-              Each person has their own profile, and nothing is shared between them. Pick yours below, or
-              create one — it takes a moment and needs only a name.
-            </p>
+          <div className="card-body stack">
+            {/* A label wrapping the hidden input: one control, and keyboard- and
+                screen-reader-friendly without nesting a button inside a label. */}
+            <label
+              className={`dropzone ${dragging ? "is-dragging" : ""} ${file ? "has-file" : ""}`}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragging(false);
+                acceptFile(event.dataTransfer.files?.[0] ?? null);
+              }}
+            >
+              <input
+                ref={inputRef}
+                className="visually-hidden"
+                type="file"
+                accept={ACCEPTED}
+                onChange={(event) => acceptFile(event.target.files?.[0] ?? null)}
+              />
+              <span className="dropzone-icon" aria-hidden="true">
+                {file ? <IconCheckCircle size={19} /> : <IconUpload size={19} />}
+              </span>
+              <span className="dropzone-title">
+                {file ? "File ready to read" : "Drop your resume here, or browse"}
+              </span>
+              <span className="dropzone-hint">
+                {file ? "Press Read my resume when you are ready." : "PDF, DOCX, TXT or Markdown · up to 12 MB"}
+              </span>
+            </label>
 
-            {error && (
-              <div className="alert bad mb-16" role="alert">
-                {error}
+            {!showPaste ? (
+              <button
+                type="button"
+                className="button ghost small"
+                style={{ alignSelf: "flex-start" }}
+                onClick={() => setShowPaste(true)}
+              >
+                <IconPencil size={13} />
+                Or paste the text instead
+              </button>
+            ) : (
+              <div>
+                <div className="label-row">
+                  <label className="label" htmlFor="start-text">
+                    Resume text
+                  </label>
+                  <span className="hint">{text.trim() ? `${text.trim().split(/\s+/).length} words` : ""}</span>
+                </div>
+                <textarea
+                  id="start-text"
+                  rows={8}
+                  placeholder={
+                    "Jordan Ellis\njordan@example.com\n\nEXPERIENCE\nStaff Software Engineer - Northwind Payments\nMar 2021 - Present\n- Led migration of the ledger service..."
+                  }
+                  value={text}
+                  disabled={Boolean(file)}
+                  onChange={(event) => {
+                    setText(event.target.value);
+                    setPreview(null);
+                  }}
+                />
+                <p className="hint" style={{ marginTop: 6 }}>
+                  Paste the whole document. Headings like EXPERIENCE and EDUCATION are what let us split
+                  roles correctly.
+                </p>
               </div>
             )}
 
-            {profiles.length > 0 && (
-              <div className="stack-tight mb-16">
+            <div className="row row-end">
+              <button
+                className="button primary"
+                onClick={() => void readResume()}
+                disabled={busy || !readyToRead}
+                title={!readyToRead ? "Add a file, or paste at least a few lines of text" : undefined}
+              >
+                {busy ? <span className="spin" /> : <IconArrowRight size={15} />}
+                {busy ? "Reading your resume" : "Read my resume"}
+              </button>
+            </div>
+
+            <p className="hint" style={{ marginBottom: 0 }}>
+              <IconInfo size={13} /> Reading saves nothing. You name the profile, and only then is
+              anything written.
+            </p>
+          </div>
+        </section>
+
+        <section className="card" aria-labelledby="found-heading">
+          <div className="card-head">
+            <span className="card-title" id="found-heading">
+              <IconFile size={15} />
+              What we found
+            </span>
+            {view && (
+              <span className="badge good">
+                <IconCheckCircle size={12} />
+                {view.roleCount} role{view.roleCount === 1 ? "" : "s"}
+              </span>
+            )}
+          </div>
+          <div className="card-body">
+            {!view && (
+              <EmptyState icon={<IconFile size={18} />} title="Nothing read yet">
+                Add your resume on the left and press Read my resume. You will see the name, roles and
+                skills found before anything is created.
+              </EmptyState>
+            )}
+
+            {view && (
+              <div className="stack">
+                <dl className="kv">
+                  <dt>Name</dt>
+                  <dd>{view.name || <span className="muted">Not detected</span>}</dd>
+                  <dt>Contact</dt>
+                  <dd>
+                    {[view.email, view.phone].filter(Boolean).join(" · ") || (
+                      <span className="muted">Not detected</span>
+                    )}
+                  </dd>
+                  <dt>Roles</dt>
+                  <dd>{view.roles}</dd>
+                  <dt>Skills</dt>
+                  <dd>{view.skills}</dd>
+                  <dt>Evidence</dt>
+                  <dd>{view.evidence} quoted lines</dd>
+                </dl>
+
+                {view.sections.length > 0 && (
+                  <div>
+                    <div className="section-label">Sections recognised</div>
+                    <div className="row" style={{ gap: 6 }}>
+                      {view.sections.map((section) => (
+                        <span className="chip" key={section.label}>
+                          {section.label}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {!view.name && (
+                  <div className="alert warn">
+                    <strong>No name found in the document.</strong> Name the profile yourself below —
+                    you can add the person&rsquo;s details on the next screen.
+                  </div>
+                )}
+
+                <div>
+                  <label className="label" htmlFor="start-profile-name">
+                    Profile name
+                  </label>
+                  <div className="row" style={{ gap: 8 }}>
+                    <input
+                      id="start-profile-name"
+                      type="text"
+                      value={profileName}
+                      placeholder="The person this resume belongs to"
+                      autoComplete="name"
+                      onChange={(event) => setProfileName(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") void createFromResume();
+                      }}
+                      style={{ maxWidth: 300 }}
+                    />
+                    <button
+                      className="button primary"
+                      onClick={() => void createFromResume()}
+                      disabled={creating || !(profileName.trim() || view.name)}
+                    >
+                      {creating ? <span className="spin" /> : <IconPlus size={15} />}
+                      Create profile
+                    </button>
+                  </div>
+                  <p className="hint" style={{ marginTop: 6, marginBottom: 0 }}>
+                    This starts a new profile. Any profile you already have stays exactly as it is.
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* A returning user's way in. Clicking is the only thing that makes a profile active. */}
+      <section className="card mt-16" aria-labelledby="existing-heading">
+        <div className="card-head">
+          <span className="card-title" id="existing-heading">
+            <IconUser size={15} />
+            {profiles.length > 0 ? "Or continue with a profile" : "No profiles on this machine yet"}
+          </span>
+        </div>
+        <div className="card-body stack">
+          {profiles.length > 0 ? (
+            <>
+              <p className="hint" style={{ marginBottom: 0 }}>
+                These profiles exist on this machine. None of them is selected until you choose it.
+              </p>
+              <div className="stack-tight">
                 {profiles.map((row) => (
                   <button
                     key={row.id}
                     type="button"
                     className="profile-pick"
-                    onClick={() => setProfile(row.id)}
+                    onClick={() => continueProfile(row.id)}
+                    aria-label={`Open ${row.name}`}
                   >
                     <span className={`profile-dot ${row.color}`} aria-hidden="true" />
                     <span className="profile-pick-name">{row.name}</span>
                     <span className="profile-meta">
-                      {row.candidateName || "Empty"} · {row.resumeCount} resume
-                      {row.resumeCount === 1 ? "" : "s"}
+                      {row.hasProfile ? row.candidateName || "No details yet" : "Empty"}
+                      {row.resumeCount > 0
+                        ? ` · ${row.resumeCount} resume${row.resumeCount === 1 ? "" : "s"}`
+                        : ""}
+                      {row.missing.length > 0 ? ` · needs ${row.missing.join(", ")}` : ""}
+                      {row.id === profileId ? " · selected" : ""}
                     </span>
                     <IconArrowRight size={14} />
                   </button>
                 ))}
               </div>
-            )}
+            </>
+          ) : (
+            <p className="hint" style={{ marginBottom: 0 }}>
+              Uploading a resume above creates the first one. No resume file yet? Start with a blank
+              profile below.
+            </p>
+          )}
 
-            <label className="label" htmlFor="new-profile-name">
-              {profiles.length > 0 ? "Or create a new profile" : "Create your profile"}
+          <div>
+            <label className="label" htmlFor="scratch-name">
+              {profiles.length > 0 ? "New profile without a resume" : "Or start with just a name"}
             </label>
             <div className="row" style={{ gap: 8 }}>
               <input
-                id="new-profile-name"
+                id="scratch-name"
                 type="text"
-                value={newName}
+                value={scratchName}
                 placeholder="Your name"
                 autoComplete="name"
-                onChange={(event) => setNewName(event.target.value)}
+                onChange={(event) => setScratchName(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") void createProfile();
+                  if (event.key === "Enter") void createScratch();
                 }}
                 style={{ maxWidth: 300 }}
               />
-              <button
-                className="button primary"
-                onClick={() => void createProfile()}
-                disabled={!newName.trim() || creating}
-                title={!newName.trim() ? "Enter a name to create your profile" : undefined}
-              >
-                {creating ? <span className="spin" /> : <IconPlus size={15} />}
-                Create profile
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {profileId && (
-        <>
-          <div className="alert good mb-16" role="status">
-            <IconCheckCircle size={13} />
-            <span>
-              {hasProfile ? (
-                <>
-                  Working in <strong>{activeProfileName}</strong>
-                  {state.profile?.roles?.length
-                    ? ` — ${state.profile.roles.length} role${state.profile.roles.length === 1 ? "" : "s"}`
-                    : ""}
-                  {resumeCount > 0 ? `, ${resumeCount} resume${resumeCount === 1 ? "" : "s"}` : ""}.
-                </>
-              ) : (
-                <>
-                  Working in <strong>{activeProfileName}</strong>, which has no resume yet. Pick a path below to add
-                  one.
-                </>
-              )}
-            </span>
-            <button className="button ghost small" onClick={() => router.push("/profiles")}>
-              Switch profile
-            </button>
-          </div>
-
-          <div className="choice-grid">
-            {paths.map((path) => (
-              <Tip key={path.id} label={path.desc} placement="bottom">
+              <Tip label="Starts a blank profile for someone with no resume file to upload yet.">
                 <button
-                  type="button"
-                  className="choice-card"
-                  onClick={() => {
-                    setChosen(path.id);
-                    path.go();
-                  }}
-                  aria-label={`${path.title}. ${path.best}`}
+                  className="button secondary"
+                  onClick={() => void createScratch()}
+                  disabled={!scratchName.trim() || creating}
+                  title={!scratchName.trim() ? "Enter a name first" : undefined}
                 >
-                  <span className="choice-title">
-                    {path.icon}
-                    {path.title}
-                  </span>
-                  <span className="choice-desc">{path.desc}</span>
-                  <span className="choice-best">{path.best}</span>
-                  <span
-                    className="button secondary small"
-                    style={{ alignSelf: "flex-start", marginTop: 4, pointerEvents: "none" }}
-                  >
-                    {chosen === path.id ? "Opening…" : path.cta}
-                    <IconArrowRight size={13} />
-                  </span>
-                </button>
-              </Tip>
-            ))}
-          </div>
-        </>
-      )}
-
-      {hasProfile && (
-        <section className="card mt-16">
-          <div className="card-head">
-            <span className="card-title">Pick up where you left off</span>
-          </div>
-          <div className="card-body">
-            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-              <Tip label="Review and improve the career history the rest of the app draws from.">
-                <button className="button secondary small" onClick={() => router.push("/profile")}>
-                  Master profile
-                </button>
-              </Tip>
-              <Tip label="Score the profile and see the most important fixes first.">
-                <button className="button secondary small" onClick={() => router.push("/critique")}>
-                  Critique
-                </button>
-              </Tip>
-              <Tip label="Paste a job posting and tailor a resume to it.">
-                <button className="button secondary small" onClick={() => router.push("/tailor")}>
-                  <IconTarget size={13} />
-                  Target a job
-                </button>
-              </Tip>
-              <Tip label="Switch profiles, or choose among the resumes you have already built.">
-                <button className="button secondary small" onClick={() => router.push("/profiles")}>
-                  Profiles &amp; resumes
+                  <IconPencil size={14} />
+                  Build from scratch
                 </button>
               </Tip>
             </div>
+            <p className="hint" style={{ marginTop: 6, marginBottom: 0 }}>
+              A blank profile works too — you can type your roles on the next screen.
+            </p>
           </div>
-        </section>
-      )}
-
-      {/* Only meaningful once a profile exists: the paths below are what needs a profile, so
-          saying "start from zero" before one is chosen would be misleading. */}
-      {hasProfile && loaded && (
-        <div className="alert info mt-16">
-          <IconInfo size={13} /> This profile has no resume yet. Whichever path you pick, your work is saved on this
-          machine as you go.
         </div>
-      )}
+      </section>
 
       <p className="hint mt-16">
-        New to the app? <a href="/help">Read how it works</a> — it takes about two minutes and explains what each screen
+        New here? <a href="/help">Read how it works</a> — two minutes, and it explains what each screen
         does and why the app refuses to invent anything.
       </p>
     </>

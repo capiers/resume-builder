@@ -16,37 +16,8 @@ import {
   IconUpload,
 } from "@/components/icons";
 import { EmptyState, StepRail, type StepInfo } from "@/components/ui";
-import type { CandidateProfile, OpenQuestion } from "@/lib/schemas/profile";
+import { postResume, toIntakeView, type IngestResponse } from "@/components/ingest";
 import { setCurrentProfileId, useProfile } from "@/components/profile-context";
-
-interface IngestPreview {
-  sourceLabel: string;
-  diagnostics: string[];
-  sections: Array<{ kind: string; label: string }>;
-  unparsedLines: string[];
-  roleCount: number;
-  suggestedName: string;
-  /** Identity as detected, shown in the preview before any profile exists. */
-  identity?: { name: string; headline: string; email: string; phone: string };
-  counts: { roles: number; bullets: number; skills: number; education: number };
-}
-
-interface IngestResponse {
-  ok: boolean;
-  /** True when the resume was read but nothing was saved, because there is no profile yet. */
-  needsProfile?: boolean;
-  /**
-   * True when the resume names a different person to the profile it was imported into. Nothing
-   * is written until the user says which person it belongs to.
-   */
-  needsIdentityChoice?: boolean;
-  existingProfile?: { id: string; name: string };
-  detectedName?: string;
-  profile?: CandidateProfile;
-  questions?: OpenQuestion[];
-  preview?: IngestPreview;
-  parsed?: IngestPreview;
-}
 
 const ACCEPTED = ".pdf,.docx,.txt,.md";
 
@@ -81,17 +52,7 @@ export default function ImportPage() {
 
   /** Post the current file or text to the ingest route, with the person question already answered. */
   async function sendImport(intent?: "new" | "existing"): Promise<IngestResponse> {
-    const headers = intent ? { "x-import-intent": intent } : undefined;
-    if (file) {
-      const form = new FormData();
-      form.append("file", file);
-      return api<IngestResponse>("/api/ingest", { method: "POST", headers, body: form });
-    }
-    return api<IngestResponse>("/api/ingest", {
-      method: "POST",
-      headers: { "content-type": "application/json", ...headers },
-      body: JSON.stringify({ text }),
-    });
+    return postResume({ file, text, intent });
   }
 
   async function submit() {
@@ -192,22 +153,7 @@ export default function ImportPage() {
    * profile exists. The results panel then has a single thing to render, and the only
    * difference is whether it can show the "create a profile" offer.
    */
-  const view = result
-    ? {
-        name: result.profile?.identity.name ?? result.preview?.identity?.name ?? "",
-        headline: result.profile?.identity.headline ?? result.preview?.identity?.headline ?? "",
-        email: result.profile?.identity.email ?? result.preview?.identity?.email ?? "",
-        phone: result.profile?.identity.phone ?? result.preview?.identity?.phone ?? "",
-        roles: result.profile?.roles.length ?? result.preview?.counts.roles ?? 0,
-        skills: result.profile?.skills.length ?? result.preview?.counts.skills ?? 0,
-        evidence: result.profile?.provenance.length ?? 0,
-        sections: result.preview?.sections ?? result.parsed?.sections ?? [],
-        unparsedLines: result.preview?.unparsedLines ?? result.parsed?.unparsedLines ?? [],
-        diagnostics: result.preview?.diagnostics ?? result.parsed?.diagnostics ?? [],
-        roleCount: result.preview?.roleCount ?? result.parsed?.roleCount ?? 0,
-        saved: Boolean(result.profile),
-      }
-    : null;
+  const view = toIntakeView(result);
 
   // Importing is the one thing a new person must be able to do without first choosing a
   // profile: the resume itself is what creates one. The workspace is therefore optional here,
