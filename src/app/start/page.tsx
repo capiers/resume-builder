@@ -14,7 +14,6 @@ import {
   IconFile,
   IconInfo,
   IconPencil,
-  IconPlus,
   IconUpload,
   IconUser,
 } from "@/components/icons";
@@ -335,12 +334,19 @@ export default function StartPage() {
 
                 {!view.name && (
                   <div className="alert warn">
-                    <strong>No name found in the document.</strong> Name the profile yourself below —
-                    you can add the person&rsquo;s details on the next screen.
+                    <strong>No name found in the document.</strong> Type the name below — you can add
+                    the rest of their details on the next screen.
                   </div>
                 )}
 
                 <div>
+                  {view.name && (
+                    <div className="alert info" style={{ marginBottom: 12 }}>
+                      <strong>We read the name {view.name} in your resume.</strong> Confirm it below and
+                      this becomes the name of the new profile. Edit it if the resume spells it
+                      differently from how you want to see it.
+                    </div>
+                  )}
                   <label className="label" htmlFor="start-profile-name">
                     Profile name
                   </label>
@@ -362,12 +368,13 @@ export default function StartPage() {
                       onClick={() => void createFromResume()}
                       disabled={creating || !(profileName.trim() || view.name)}
                     >
-                      {creating ? <span className="spin" /> : <IconPlus size={15} />}
-                      Create profile
+                      {creating ? <span className="spin" /> : <IconCheckCircle size={15} />}
+                      {profileName.trim() ? `Create profile “${profileName.trim()}”` : "Create profile"}
                     </button>
                   </div>
                   <p className="hint" style={{ marginTop: 6, marginBottom: 0 }}>
-                    This starts a new profile. Any profile you already have stays exactly as it is.
+                    This starts a new profile holding this resume. Any profile you already have stays
+                    exactly as it is.
                   </p>
                 </div>
               </div>

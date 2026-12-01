@@ -140,7 +140,7 @@ export default function ProfilePage() {
   if (loading) {
     return (
       <>
-        <PageHeader step="Step 2 of 4" title="Master profile" description="Loading your profile…" />
+        <PageHeader step="Step 2 of 4" title="Profile" description="Loading your profile…" />
         <div className="grid grid-3">
           {[0, 1, 2].map((i) => (
             <div className="skeleton" key={i} style={{ height: 78 }} />
@@ -155,7 +155,7 @@ export default function ProfilePage() {
       <>
         <PageHeader
           step="Step 2 of 4"
-          title="Master profile"
+          title="Profile"
           description="Your profile is built from a resume you import, or from details you type in."
         />
         {error && <div className="alert bad mb-16">{error}</div>}
@@ -194,7 +194,7 @@ export default function ProfilePage() {
     <>
       <PageHeader
         step="Step 2 of 4"
-        title={profile.identity.name || "Your master profile"}
+        title={profile.identity.name || "Your profile"}
         description={
           <>
             Version {profile.version}. Answers are saved as facts with their own source, so nothing is

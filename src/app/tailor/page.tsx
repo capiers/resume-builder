@@ -254,7 +254,7 @@ export default function TailorPage() {
           description="Match a job posting against evidence you actually have, then generate a grounded variant."
         />
         <EmptyState icon={<IconTarget size={18} />} title="You need a profile first">
-          Tailoring pulls from your master profile. Import a resume, or type your history in.
+          Tailoring pulls from your profile. Import a resume, or type your history in.
         </EmptyState>
         <div className="row mt-16" style={{ gap: 10 }}>
           <Link href="/import" className="button primary">

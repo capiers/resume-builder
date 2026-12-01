@@ -8,7 +8,7 @@ import { ProfileProvider } from "@/components/profile-context";
 export const metadata: Metadata = {
   title: "Resume Intelligence",
   description:
-    "Build a grounded master profile, get an executive-grade critique, and tailor your resume to a target role without inventing facts.",
+    "Build a grounded profile from your resume, get an executive-grade critique, and tailor a resume to a target role without inventing facts.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
