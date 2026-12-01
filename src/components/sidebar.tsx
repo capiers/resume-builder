@@ -20,7 +20,7 @@ interface WorkspaceSnapshot {
 
 const STEPS = [
   { href: "/import", label: "Import or build", doneWhen: "profile" as const },
-  { href: "/profile", label: "Master profile", doneWhen: null },
+  { href: "/profile", label: "Profile", doneWhen: null },
   { href: "/critique", label: "Critique", doneWhen: "critique" as const },
   { href: "/tailor", label: "Target job", doneWhen: "resume" as const },
 ];

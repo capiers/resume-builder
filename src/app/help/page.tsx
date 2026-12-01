@@ -16,7 +16,7 @@ const SECTIONS: Array<{ id: string; label: string }> = [
   { id: "start", label: "Getting started" },
   { id: "profiles", label: "Profiles and resumes" },
   { id: "import", label: "Importing a resume" },
-  { id: "profile", label: "The master profile" },
+  { id: "profile", label: "Your profile" },
   { id: "job", label: "Targeting a job" },
   { id: "tailor", label: "Tailoring" },
   { id: "critique", label: "Critique" },
@@ -57,7 +57,7 @@ export default function HelpPage() {
             <h2>Getting started</h2>
             <p>
               Open <Link href="/start">Start a new resume</Link> and pick the path that matches what you have. There
-              are three, and they all end in the same place — a master profile you can tailor against any job:
+              are three, and they all end in the same place — a profile you can tailor against any job:
             </p>
             <ul>
               <li>
@@ -126,7 +126,7 @@ export default function HelpPage() {
           </section>
 
           <section id="profile">
-            <h2>The master profile</h2>
+            <h2>Your profile</h2>
             <p>
               The profile is the source of truth. Every line of every resume is traced back to something in it — a
               quote from your resume, or an answer you gave.
