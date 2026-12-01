@@ -112,6 +112,51 @@ export function styleFor(style: ResumeStyle | undefined): StyleSpec {
   return STYLES[style ?? "classic"] ?? CLASSIC;
 }
 
+/**
+ * Apply the user's own typography choices on top of a template.
+ *
+ * Only presentation values change, so a resume can be made denser or recoloured without any
+ * risk of altering which facts it contains. Clamping happens in the schema; the maths here
+ * keeps spacing from collapsing to zero.
+ */
+export function styleWithOverrides(
+  style: ResumeStyle | undefined,
+  overrides: { accent?: string | null; density?: "tight" | "normal" | "airy"; fontScale?: number } = {},
+): StyleSpec {
+  const base = styleFor(style);
+  const scale = overrides.fontScale ?? 1;
+  const density = overrides.density ?? "normal";
+  const densityFactor = density === "tight" ? 0.72 : density === "airy" ? 1.35 : 1;
+  const round = (n: number) => Math.max(1, Math.round(n));
+  return {
+    ...base,
+    nameSize: round(base.nameSize * scale),
+    headlineSize: round(base.headlineSize * scale),
+    contactSize: round(base.contactSize * scale),
+    bodySize: round(base.bodySize * scale),
+    sectionSize: round(base.sectionSize * scale),
+    spaceBeforeSection: round(base.spaceBeforeSection * densityFactor),
+    spaceAfterSection: round(base.spaceAfterSection * densityFactor),
+    lineGap: Math.round(base.lineGap * densityFactor),
+  };
+}
+
+/** Parse "#3c2bd9" into 0-1 RGB, falling back to the template accent. */
+export function parseAccent(hex: string | null | undefined): { r: number; g: number; b: number } {
+  if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return ACCENT;
+  return {
+    r: parseInt(hex.slice(1, 3), 16) / 255,
+    g: parseInt(hex.slice(3, 5), 16) / 255,
+    b: parseInt(hex.slice(5, 7), 16) / 255,
+  };
+}
+
+/** The same accent without the leading "#", for DOCX. */
+export function accentHex(hex: string | null | undefined): string {
+  if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return "3C2BD9";
+  return hex.slice(1).toUpperCase();
+}
+
 /** Ink and accent colours shared by DOCX and PDF. */
 export const INK = { r: 0.07, g: 0.08, b: 0.1 };
 export const ACCENT = { r: 0.24, g: 0.17, b: 0.85 };

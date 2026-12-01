@@ -47,6 +47,44 @@ export const STYLE_LABELS: Record<ResumeStyle, string> = {
   compact: "Compact (tight spacing, dense)",
 };
 
+/**
+ * Every section a resume can contain. The editor is built on this same list, so a section
+ * the user can reorder or add is exactly a section the exporters know how to print.
+ * "custom" is the escape hatch: free-text sections with a user-given title.
+ */
+export const RESUME_SECTIONS = [
+  "summary",
+  "skills",
+  "experience",
+  "education",
+  "certifications",
+  "projects",
+  "awards",
+  "publications",
+  "languages",
+] as const;
+export const ResumeSectionKeySchema = z.enum(RESUME_SECTIONS);
+export type ResumeSectionKey = z.infer<typeof ResumeSectionKeySchema>;
+
+export const SECTION_TITLES: Record<ResumeSectionKey, string> = {
+  summary: "Summary",
+  skills: "Skills",
+  experience: "Experience",
+  education: "Education",
+  certifications: "Certifications",
+  projects: "Projects",
+  awards: "Awards",
+  publications: "Publications",
+  languages: "Languages",
+};
+
+export const CustomSectionSchema = z.object({
+  id: z.string(),
+  title: z.string().min(1).max(60),
+  items: z.array(z.string()).default([]),
+});
+export type CustomSection = z.infer<typeof CustomSectionSchema>;
+
 export const TailoredResumeSchema = z.object({
   id: z.string(),
   createdAt: z.string(),
@@ -84,6 +122,37 @@ export const TailoredResumeSchema = z.object({
       languages: z.array(z.string()).default([]),
     })
     .default({ projects: [], awards: [], publications: [], languages: [] }),
+
+  // ---- layout the user controls ----------------------------------------
+  /**
+   * Print order. Holds section keys and custom-section ids ("custom:xyz"), so a section can
+   * be moved to the top of a page or dropped without deleting its content: removing it from
+   * the order hides it, and the editor can add it back.
+   */
+  sectionOrder: z.array(z.string()).default([
+    "summary",
+    "skills",
+    "experience",
+    "education",
+    "certifications",
+    "projects",
+    "awards",
+    "publications",
+    "languages",
+  ]),
+  /** User-authored sections that exist in no template (e.g. "Speaking", "Volunteering"). */
+  customSections: z.array(CustomSectionSchema).default([]),
+  /** Heading text overrides, keyed by section key, for "Employment History" style wording. */
+  sectionTitles: z.record(z.string()).default({}),
+  /** Accent colour as a 6-digit hex, or null for the template's own accent. */
+  accent: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/, "Use a 6-digit hex colour such as #3c2bd9")
+    .nullable()
+    .default(null),
+  /** Typographic weight. Density scales line gaps and section spacing, fontScale the type. */
+  density: z.enum(["tight", "normal", "airy"]).default("normal"),
+  fontScale: z.number().min(0.85).max(1.15).default(1),
   coverage: CoverageMatrixSchema,
   /** requirements where the candidate has no supporting evidence */
   gaps: z.array(

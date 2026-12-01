@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { applyResumeEdits, ResumeEditSchema, resumeLooksRedacted } from "@/lib/workers/resume-editor";
+import { applyResumeEdits, draftFromResume, ResumeEditSchema, resumeLooksRedacted } from "@/lib/workers/resume-editor";
 import { verifyArtifact } from "@/lib/workers/artifact-check";
-import { renderMarkdown } from "@/lib/workers/renderer";
+import { renderMarkdown, renderPlainText } from "@/lib/workers/renderer";
+import { hiddenSections } from "@/lib/workers/render-plan";
 import { authorProfile } from "@/lib/workers/profile-author";
 import { extractJobSpec } from "@/lib/workers/job-fetcher";
 import { tailorResume } from "@/lib/workers/resume-tailor";
@@ -338,5 +339,125 @@ describe("editing a finished resume", () => {
   it("validates the edit shape", () => {
     expect(ResumeEditSchema.safeParse({ roles: "nope" }).success).toBe(false);
     expect(ResumeEditSchema.safeParse({}).success).toBe(true);
+  });
+});
+
+/**
+ * The built-in editor exists to let a user arrange the document, so these cover the promise
+ * that matters: what is arranged in the editor is what every exporter prints.
+ */
+describe("editor layout and design", () => {
+  it("prints sections in the order the user set", () => {
+    const { resume, provenanceMap } = build();
+    const draft = draftFromResume(resume);
+    draft.education = ["BSc Computer Science, University of Washington, 2014"];
+    draft.sectionOrder = ["experience", "skills", "summary", "education"];
+    const result = applyResumeEdits({ resume, provenanceMap, edit: draft });
+
+    const headings = renderMarkdown(result.resume)
+      .split("\n")
+      .filter((line) => line.startsWith("## "))
+      .map((line) => line.replace("## ", ""));
+    expect(headings).toEqual(["Experience", "Skills", "Summary", "Education"]);
+  });
+
+  it("keeps a hidden section's content and offers it back", () => {
+    const { resume, provenanceMap } = build();
+    const draft = draftFromResume(resume);
+    draft.sectionOrder = draft.sectionOrder.filter((key) => key !== "skills");
+    const result = applyResumeEdits({ resume, provenanceMap, edit: draft });
+
+    // Not printed...
+    expect(renderMarkdown(result.resume)).not.toContain("## Skills");
+    // ...but the content is still there, so it can be restored without retyping.
+    expect(result.resume.skills).toEqual(resume.skills);
+    expect(hiddenSections(result.resume)).toContain("skills");
+  });
+
+  it("prints a custom section and its heading", () => {
+    const { resume, provenanceMap } = build();
+    const draft = draftFromResume(resume);
+    draft.customSections = [{ id: "custom-1", title: "Speaking", items: ["QCon 2023: Ledger at scale"] }];
+    draft.sectionOrder = [...draft.sectionOrder, "custom-1"];
+    const result = applyResumeEdits({ resume, provenanceMap, edit: draft });
+
+    const md = renderMarkdown(result.resume);
+    expect(md).toContain("## Speaking");
+    expect(md).toContain("QCon 2023: Ledger at scale");
+  });
+
+  it("applies a renamed heading in every format", () => {
+    const { resume, provenanceMap } = build();
+    const draft = draftFromResume(resume);
+    draft.sectionTitles = { experience: "Employment History" };
+    const result = applyResumeEdits({ resume, provenanceMap, edit: draft });
+
+    expect(renderMarkdown(result.resume)).toContain("## Employment History");
+    expect(renderPlainText(result.resume)).toContain("EMPLOYMENT HISTORY");
+  });
+
+  it("records provenance for a section the user edited directly", () => {
+    const { resume, provenanceMap } = build();
+    const draft = draftFromResume(resume);
+    draft.certifications = ["AWS Solutions Architect (2022)"];
+    const result = applyResumeEdits({ resume, provenanceMap, edit: draft });
+
+    const entry = result.provenanceMap.find((e) => e.lineId === "section:certifications");
+    expect(entry).toBeDefined();
+    expect(entry!.provenance[0]!.sourceType).toBe("user_answer");
+    expect(entry!.provenance[0]!.quote).toBe("AWS Solutions Architect (2022)");
+    // The audit trail must stay consistent after the edit.
+    expect(verifyArtifact(result.resume, result.provenanceMap).ok).toBe(true);
+  });
+
+  it("applies design choices without counting them as wording changes", () => {
+    const { resume, provenanceMap } = build();
+    const draft = draftFromResume(resume);
+    draft.accent = "#c0392b";
+    draft.density = "tight";
+    draft.fontScale = 1.1;
+    const result = applyResumeEdits({ resume, provenanceMap, edit: draft });
+
+    expect(result.resume.accent).toBe("#c0392b");
+    expect(result.resume.density).toBe("tight");
+    expect(result.resume.fontScale).toBe(1.1);
+    // Presentation is not a claim the user made, so nothing is attributed to them.
+    expect(result.changed).toBe(0);
+    expect(result.provenanceMap.every((e) => !e.lineId.startsWith("section:"))).toBe(true);
+  });
+
+  it("rejects an accent that is not a hex colour and clamps the type scale", () => {
+    expect(ResumeEditSchema.safeParse({ accent: "red" }).success).toBe(false);
+    expect(ResumeEditSchema.safeParse({ accent: "#c0392b" }).success).toBe(true);
+    expect(ResumeEditSchema.safeParse({ fontScale: 3 }).success).toBe(false);
+    expect(ResumeEditSchema.safeParse({ density: "enormous" }).success).toBe(false);
+  });
+
+  it("drops a custom section that has a title but no lines", () => {
+    const { resume, provenanceMap } = build();
+    const draft = draftFromResume(resume);
+    draft.customSections = [{ id: "custom-1", title: "Speaking", items: ["   "] }];
+    draft.sectionOrder = [...draft.sectionOrder, "custom-1"];
+    const result = applyResumeEdits({ resume, provenanceMap, edit: draft });
+
+    expect(result.resume.customSections ?? []).toHaveLength(0);
+    expect(renderMarkdown(result.resume)).not.toContain("## Speaking");
+  });
+
+  it("still prints a resume saved before the editor had sections", () => {
+    const { resume } = build();
+    // Simulate data written by an older version: no order, no custom sections.
+    const legacy = { ...resume } as Record<string, unknown>;
+    delete legacy.sectionOrder;
+    delete legacy.customSections;
+    delete legacy.sectionTitles;
+    delete legacy.accent;
+
+    const md = renderMarkdown(legacy as typeof resume);
+    expect(md).toContain("## Summary");
+    expect(md).toContain("## Skills");
+    expect(md).toContain("## Experience");
+    // The standard order, exactly as the fixed renderer used to produce.
+    expect(md.indexOf("## Summary")).toBeLessThan(md.indexOf("## Experience"));
   });
 });

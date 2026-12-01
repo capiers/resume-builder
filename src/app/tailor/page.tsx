@@ -16,6 +16,7 @@ import {
   IconTarget,
 } from "@/components/icons";
 import { ResumeDocument } from "@/components/resume-document";
+import { ResumeEditor } from "@/components/resume-editor";
 import { draftFromResume, type ResumeEditDraft } from "@/lib/workers/resume-editor";
 import { EmptyState, PageHeader } from "@/components/ui";
 import type { CoverageMatrix, JobPostingSpec } from "@/lib/schemas/job";
@@ -729,28 +730,32 @@ export default function TailorPage() {
                     </div>
                   )}
 
-                  <ResumeDocument
-                    resume={result.resume}
-                    editing={editing}
-                    draft={draft ?? undefined}
-                    onDraftChange={setDraft}
-                  />
-
-                  {editing && draft && (
-                    <div className="row row-end mt-16" style={{ gap: 8 }}>
-                      <span className="hint" style={{ flex: 1 }}>
-                        Blank a line to remove it. Edits are recorded as your own words.
-                      </span>
-                      <button className="button ghost" onClick={cancelEdit} disabled={savingEdit}>
-                        Discard
-                      </button>
-                      <button className="button primary" onClick={saveEdit} disabled={savingEdit}>
-                        {savingEdit ? <span className="spin" /> : <IconCheck size={15} />}
-                        {savingEdit ? "Saving" : "Save changes"}
-                      </button>
+                  {editing && draft ? (
+                    <div className="editor-split">
+                      <ResumeEditor
+                        draft={draft}
+                        onChange={setDraft}
+                        onSave={saveEdit}
+                        onCancel={cancelEdit}
+                        saving={savingEdit}
+                        error={editError}
+                      />
+                      <div className="editor-preview">
+                        <div className="row row-between mb-8">
+                          <span className="hint">Live preview — exactly what exports print</span>
+                        </div>
+                        <ResumeDocument
+                          resume={result.resume}
+                          draft={draft}
+                          density={draft.density}
+                          fontScale={draft.fontScale}
+                          accent={draft.accent}
+                        />
+                      </div>
                     </div>
+                  ) : (
+                    <ResumeDocument resume={result.resume} />
                   )}
-
                   {result.verification && result.verification.findings.length > 0 && (
                     <div className="alert bad mt-16">
                       <strong>Needs attention</strong>

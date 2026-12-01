@@ -62,8 +62,26 @@ export const ResumeEditSchema = z.object({
       projects: z.array(z.string()).optional(),
       awards: z.array(z.string()).optional(),
       publications: z.array(z.string()).optional(),
+      languages: z.array(z.string()).optional(),
     })
     .optional(),
+  /** Sections the user has edited directly, which have no per-line provenance of their own. */
+  education: z.array(z.string()).optional(),
+  certifications: z.array(z.string()).optional(),
+
+  // ---- layout, all of which is presentation only -------------------------
+  sectionOrder: z.array(z.string()).optional(),
+  customSections: z
+    .array(z.object({ id: z.string(), title: z.string().min(1), items: z.array(z.string()) }))
+    .optional(),
+  sectionTitles: z.record(z.string()).optional(),
+  accent: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/, "Use a 6-digit hex colour such as #3c2bd9")
+    .nullable()
+    .optional(),
+  density: z.enum(["tight", "normal", "airy"]).optional(),
+  fontScale: z.number().min(0.85).max(1.15).optional(),
 });
 export type ResumeEdit = z.infer<typeof ResumeEditSchema>;
 
@@ -75,6 +93,14 @@ export interface ResumeEditDraft {
   summary: string;
   identity: { name: string; headline: string };
   skills: string[];
+  education: string[];
+  certifications: string[];
+  extras: {
+    projects: string[];
+    awards: string[];
+    publications: string[];
+    languages: string[];
+  };
   roles: Array<{
     sourceRoleId: string;
     title: string;
@@ -83,6 +109,13 @@ export interface ResumeEditDraft {
     dates: string;
     bullets: Array<{ id?: string; text: string }>;
   }>;
+  // ---- layout, mirrored straight onto the resume --------------------------
+  sectionOrder: string[];
+  customSections: Array<{ id: string; title: string; items: string[] }>;
+  sectionTitles: Record<string, string>;
+  accent: string | null;
+  density: "tight" | "normal" | "airy";
+  fontScale: number;
 }
 
 /** Build a draft from a saved resume. */
@@ -91,6 +124,14 @@ export function draftFromResume(resume: TailoredResume): ResumeEditDraft {
     identity: { name: resume.identity.name, headline: resume.identity.headline },
     summary: resume.summary.text,
     skills: [...resume.skills],
+    education: [...resume.education],
+    certifications: [...resume.certifications],
+    extras: {
+      projects: [...resume.extras.projects],
+      awards: [...resume.extras.awards],
+      publications: [...resume.extras.publications],
+      languages: [...resume.extras.languages],
+    },
     roles: resume.roles.map((role) => ({
       sourceRoleId: role.sourceRoleId,
       title: role.title,
@@ -99,6 +140,12 @@ export function draftFromResume(resume: TailoredResume): ResumeEditDraft {
       dates: role.dates ?? "",
       bullets: role.bullets.map((bullet) => ({ id: bullet.id, text: bullet.text })),
     })),
+    sectionOrder: [...(resume.sectionOrder ?? [])],
+    customSections: (resume.customSections ?? []).map((section) => ({ ...section, items: [...section.items] })),
+    sectionTitles: { ...(resume.sectionTitles ?? {}) },
+    accent: resume.accent ?? null,
+    density: resume.density ?? "normal",
+    fontScale: resume.fontScale ?? 1,
   };
 }
 
@@ -306,24 +353,93 @@ export function applyResumeEdits(input: {
   }
 
   // ---- skills and extras ------------------------------------------------
+  // ---- content sections the user can edit directly ----------------------
+  // These have no per-line provenance of their own in the build, so a section the user
+  // changed gets one user_answer record citing what they wrote. Without this the Provenance
+  // tab would show wording it could not account for.
+  const userSectionEntries: ProvenanceMapEntry[] = [];
+  function recordSection(lineId: string, items: string[]) {
+    if (!items.length) return;
+    const quotes = items.map((item) => ({
+      id: citeAsUser(item, `edit:${lineId}`),
+      sourceType: "user_answer",
+      sourceRef: `edit:${lineId}`,
+      quote: item,
+    }));
+    userSectionEntries.push({
+      lineId,
+      text: items.join(" · "),
+      provenance: quotes,
+      requirementIds: [],
+    });
+  }
+
   if (edit.skills) {
     const cleaned = [...new Set(edit.skills.map((s) => s.trim()).filter(Boolean))];
     if (cleaned.join("|") !== resume.skills.join("|")) {
       resume.skills = cleaned;
       changed += 1;
+      recordSection("section:skills", cleaned);
     }
   }
   if (edit.extras) {
-    for (const key of ["projects", "awards", "publications"] as const) {
+    for (const key of ["projects", "awards", "publications", "languages"] as const) {
       const incoming = edit.extras[key];
       if (!incoming) continue;
       const cleaned = incoming.map((s) => s.trim()).filter(Boolean);
       if (cleaned.join("|") !== resume.extras[key].join("|")) {
         resume.extras[key] = cleaned;
         changed += 1;
+        recordSection(`section:${key}`, cleaned);
       }
     }
   }
+  if (edit.education) {
+    const cleaned = edit.education.map((s) => s.trim()).filter(Boolean);
+    if (cleaned.join("|") !== resume.education.join("|")) {
+      resume.education = cleaned;
+      changed += 1;
+      recordSection("section:education", cleaned);
+    }
+  }
+  if (edit.certifications) {
+    const cleaned = edit.certifications.map((s) => s.trim()).filter(Boolean);
+    if (cleaned.join("|") !== resume.certifications.join("|")) {
+      resume.certifications = cleaned;
+      changed += 1;
+      recordSection("section:certifications", cleaned);
+    }
+  }
+
+  // ---- layout -----------------------------------------------------------
+  // Presentation only: none of this changes which claims the document makes, so it carries
+  // no provenance and is not counted as a "change" the user made to their wording.
+  if (edit.sectionOrder) {
+    const cleaned = edit.sectionOrder.filter((s) => typeof s === "string" && s.trim());
+    if (cleaned.join("|") !== (resume.sectionOrder ?? []).join("|")) resume.sectionOrder = cleaned;
+  }
+  if (edit.customSections) {
+    const cleaned = edit.customSections
+      .map((section, index) => ({
+        id: section.id || `custom-${index + 1}`,
+        title: section.title.trim(),
+        items: section.items.map((i) => i.trim()).filter(Boolean),
+      }))
+      .filter((section) => section.title && section.items.length > 0);
+    if (JSON.stringify(cleaned) !== JSON.stringify(resume.customSections ?? [])) {
+      resume.customSections = cleaned;
+    }
+  }
+  if (edit.sectionTitles) {
+    const cleaned: Record<string, string> = {};
+    for (const [key, value] of Object.entries(edit.sectionTitles)) {
+      if (typeof value === "string" && value.trim()) cleaned[key] = value.trim();
+    }
+    resume.sectionTitles = cleaned;
+  }
+  if (edit.accent !== undefined) resume.accent = edit.accent;
+  if (edit.density !== undefined) resume.density = edit.density;
+  if (edit.fontScale !== undefined) resume.fontScale = edit.fontScale;
 
   // Omission counts are a fact about the build, not about the edit: they record what the
   // page budget left out of the profile. Recomputing them from the visible bullet count
@@ -338,7 +454,12 @@ export function applyResumeEdits(input: {
     liveIds.add(`${role.sourceRoleId}.header`);
     for (const bullet of role.bullets) liveIds.add(bullet.id);
   }
-  const prunedMap = map.filter((entry) => liveIds.has(entry.lineId));
+  // Section-level records are keyed by the section, not a line, so they are kept as a
+  // group: one exists only because the user changed that section in this edit.
+  const sectionIds = new Set(userSectionEntries.map((entry) => entry.lineId));
+  const prunedMap = map
+    .filter((entry) => liveIds.has(entry.lineId) && !sectionIds.has(entry.lineId))
+    .concat(userSectionEntries);
 
   if (changed > 0) {
     resume.notes = [
