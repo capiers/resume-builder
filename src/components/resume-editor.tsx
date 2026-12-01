@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import type { ResumeSectionKey, TailoredResume } from "@/lib/schemas/tailored";
 import { SECTION_TITLES } from "@/lib/schemas/tailored";
+import { Tip } from "@/components/tip";
 import type { ResumeEditDraft } from "@/lib/workers/resume-editor";
 import { planResume } from "@/lib/workers/render-plan";
 
@@ -356,23 +357,27 @@ export function ResumeEditor({
                             onChange={(event) => updateBullet(role.sourceRoleId, index, event.target.value)}
                             placeholder="What you did, and the result."
                           />
-                          <button
-                            type="button"
-                            className="button ghost small"
-                            aria-label={`Remove achievement ${index + 1}`}
-                            onClick={() => removeBullet(role.sourceRoleId, index)}
-                          >
-                            ×
-                          </button>
+                          <Tip label="Removes this achievement on save. Your profile is unchanged, so you can add it back.">
+                            <button
+                              type="button"
+                              className="button ghost small"
+                              aria-label={`Remove achievement ${index + 1}`}
+                              onClick={() => removeBullet(role.sourceRoleId, index)}
+                            >
+                              ×
+                            </button>
+                          </Tip>
                         </div>
                       ))}
-                      <button
-                        type="button"
-                        className="button secondary small"
-                        onClick={() => addBullet(role.sourceRoleId)}
-                      >
-                        + Add an achievement
-                      </button>
+                      <Tip label="Adds an empty line to this role. Write it in your own words — it is recorded as your statement, not the model's.">
+                        <button
+                          type="button"
+                          className="button secondary small"
+                          onClick={() => addBullet(role.sourceRoleId)}
+                        >
+                          + Add an achievement
+                        </button>
+                      </Tip>
                     </div>
                   </div>
                 ))}
@@ -383,13 +388,15 @@ export function ResumeEditor({
               <section className="card" key={section.id}>
                 <div className="card-head">
                   <span className="card-title">{section.title || "Custom section"}</span>
-                  <button
-                    type="button"
-                    className="button ghost small"
-                    onClick={() => removeCustomSection(section.id)}
-                  >
-                    Remove section
-                  </button>
+                  <Tip label="Deletes this whole section, including its lines. Lifting the section out of the order is enough to hide it instead.">
+                    <button
+                      type="button"
+                      className="button ghost small"
+                      onClick={() => removeCustomSection(section.id)}
+                    >
+                      Remove section
+                    </button>
+                  </Tip>
                 </div>
                 <label className="label" htmlFor={`custom-title-${section.id}`}>
                   Section title
@@ -491,32 +498,38 @@ export function ResumeEditor({
                     <span className="order-index">{index + 1}</span>
                     <span className="order-name">{titleFor(key)}</span>
                     <span className="row" style={{ gap: 4 }}>
-                      <button
-                        type="button"
-                        className="button ghost small"
-                        aria-label={`Move ${titleFor(key)} up`}
-                        disabled={index === 0}
-                        onClick={() => moveSection(index, -1)}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        className="button ghost small"
-                        aria-label={`Move ${titleFor(key)} down`}
-                        disabled={index === draft.sectionOrder.length - 1}
-                        onClick={() => moveSection(index, 1)}
-                      >
-                        ↓
-                      </button>
-                      <button
-                        type="button"
-                        className="button ghost small"
-                        aria-label={`Hide ${titleFor(key)}`}
-                        onClick={() => hideSection(key)}
-                      >
-                        Hide
-                      </button>
+                      <Tip label={`Moves ${titleFor(key)} one place earlier in the document.`}>
+                        <button
+                          type="button"
+                          className="button ghost small"
+                          aria-label={`Move ${titleFor(key)} up`}
+                          disabled={index === 0}
+                          onClick={() => moveSection(index, -1)}
+                        >
+                          ↑
+                        </button>
+                      </Tip>
+                      <Tip label={`Moves ${titleFor(key)} one place later in the document.`}>
+                        <button
+                          type="button"
+                          className="button ghost small"
+                          aria-label={`Move ${titleFor(key)} down`}
+                          disabled={index === draft.sectionOrder.length - 1}
+                          onClick={() => moveSection(index, 1)}
+                        >
+                          ↓
+                        </button>
+                      </Tip>
+                      <Tip label={`Stops ${titleFor(key)} printing, but keeps its content so you can bring it back without retyping.`}>
+                        <button
+                          type="button"
+                          className="button ghost small"
+                          aria-label={`Hide ${titleFor(key)}`}
+                          onClick={() => hideSection(key)}
+                        >
+                          Hide
+                        </button>
+                      </Tip>
                     </span>
                   </li>
                 ))}
@@ -567,14 +580,16 @@ export function ResumeEditor({
                   }}
                   style={{ maxWidth: 240 }}
                 />
-                <button
-                  type="button"
-                  className="button secondary"
-                  onClick={addCustomSection}
-                  disabled={!newSectionTitle.trim()}
-                >
-                  Add section
-                </button>
+                <Tip label="Adds a section with a title you choose. It prints in the order you place it, like any other.">
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={addCustomSection}
+                    disabled={!newSectionTitle.trim()}
+                  >
+                    Add section
+                  </button>
+                </Tip>
               </div>
             </section>
 
@@ -668,9 +683,11 @@ export function ResumeEditor({
                 />
                 <code className="small">{draft.accent ?? "template default"}</code>
                 {draft.accent && (
-                  <button type="button" className="button ghost small" onClick={() => update({ accent: null })}>
-                    Reset
-                  </button>
+                  <Tip label="Goes back to the template's own colour.">
+                    <button type="button" className="button ghost small" onClick={() => update({ accent: null })}>
+                      Reset
+                    </button>
+                  </Tip>
                 )}
               </div>
             </section>

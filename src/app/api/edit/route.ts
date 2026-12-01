@@ -45,6 +45,14 @@ export async function POST(request: Request): Promise<Response> {
 
     state.resume = result.resume;
     state.provenanceMap = result.provenanceMap;
+    // Write the edit back into the stored copy as well, or switching resumes and returning
+    // would silently show the pre-edit version.
+    const storedActive = (state.resumes ?? []).find((r) => r.id === state.activeResumeId);
+    if (storedActive) {
+      storedActive.resume = result.resume;
+      storedActive.provenanceMap = result.provenanceMap;
+      storedActive.updatedAt = new Date().toISOString();
+    }
     state.runs = [...state.runs.slice(-19), recorder.toRun()];
     await saveWorkspace(workspaceId, state);
 

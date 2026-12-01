@@ -3,6 +3,7 @@ import type { JobPostingSpec } from "../schemas/job";
 import type { CritiqueReport } from "../schemas/critique";
 import type { ProvenanceMapEntry, TailoredResume } from "../schemas/tailored";
 import type { ModelTelemetry } from "../ai/openrouter";
+import type { StoredResume } from "../store/profiles";
 
 export type StageId =
   | "resume_parser"
@@ -62,6 +63,12 @@ export interface WorkspaceState {
   /** Where and how resumes are saved to disk, and which files were written. */
   savePreferences?: SavePreferences;
   savedFiles?: SavedFile[];
+  /**
+   * Every resume built under this profile. `resume` above mirrors whichever of these is
+   * active, so existing code that reads one resume keeps working.
+   */
+  resumes?: StoredResume[];
+  activeResumeId?: string;
 }
 
 export const EMPTY_STATE: WorkspaceState = { runs: [], savePreferences: DEFAULT_SAVE_PREFERENCES, savedFiles: [] };

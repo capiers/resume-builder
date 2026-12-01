@@ -1,5 +1,16 @@
 "use client";
 
+import { currentProfileId } from "./profile-context";
+
+/**
+ * The workspace header is resolved per request, not at module load: the active profile can
+ * change while the app is open, and a frozen constant would keep talking to the old one.
+ */
+export function workspaceHeader(): Record<string, string> {
+  return { "x-workspace-id": currentProfileId() };
+}
+
+/** Kept for callers that import it directly; prefer `workspaceHeader()`. */
 export const WORKSPACE_HEADER = { "x-workspace-id": "default" } as const;
 
 /** A field-level validation problem returned by an API route. */
@@ -25,7 +36,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
     headers: {
-      ...WORKSPACE_HEADER,
+      ...workspaceHeader(),
       ...(init?.body && !(init.body instanceof FormData) ? { "content-type": "application/json" } : {}),
       ...init?.headers,
     },

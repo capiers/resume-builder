@@ -7,6 +7,7 @@ import { layoutLint, renderMarkdown } from "@/lib/workers/renderer";
 import { verifyArtifact } from "@/lib/workers/artifact-check";
 import { loadWorkspace, saveWorkspace } from "@/lib/store/workspace";
 import { saveResume, type SavedFile } from "@/lib/store/saves";
+import { addResume } from "@/lib/store/profiles";
 import { PipelineRecorder } from "@/lib/pipeline/state";
 import { aiErrorResponse } from "@/lib/api/ai-errors";
 import { modelFor } from "@/lib/ai/models";
@@ -101,10 +102,18 @@ export async function POST(request: Request): Promise<Response> {
       }),
     );
 
-    state.resume = result.resume;
-    state.provenanceMap = result.provenanceMap;
     state.dropped = result.dropped;
     state.runs = [...state.runs.slice(-19), recorder.toRun()];
+
+    // Store the new resume in the profile's list and make it the active one. `addResume`
+    // mirrors it into state.resume, so every page keeps reading a single resume as before.
+    const stored = addResume(state, result.resume, result.provenanceMap, {
+      // "Senior Engineer — Northwind" is recognisable in a list; a bare job title is not
+      // when the same role is tailored for two companies.
+      name: [state.job?.title, state.job?.company].filter(Boolean).join(" — "),
+      jobTitle: state.job?.title ?? "",
+      company: state.job?.company ?? "",
+    });
 
     // Auto-save is opt-in. A failed auto-save must never fail the build the user asked for,
     // so it is attempted after the resume exists and reported separately.
@@ -139,6 +148,9 @@ export async function POST(request: Request): Promise<Response> {
       run: recorder.toRun(),
       autoSaved,
       autoSaveError,
+      // So the UI can name the new resume and show it as the active one in the list.
+      resumeId: stored.id,
+      resumeName: stored.name,
     });
   } catch (error) {
     state.runs = [...state.runs.slice(-19), recorder.toRun()];
