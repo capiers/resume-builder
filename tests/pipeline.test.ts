@@ -76,6 +76,7 @@ describe("profile_builder", () => {
       skills: [],
       education: [],
       certifications: [],
+      languages: [],
       projects: [],
       unparsedLines: [],
       provenance: [],

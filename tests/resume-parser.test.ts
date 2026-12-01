@@ -279,4 +279,46 @@ Mar 2021 - Present
     expect(parsed.roles[0]?.title).toBe("Staff Engineer");
     expect(parsed.diagnostics).toHaveLength(0);
   });
+
+  it("does not accept prose that merely mentions a role as a job title", () => {
+    for (const prose of [
+      "Managed the roadmap with the engineering director",
+      "Worked with the head of design to ship the app",
+    ]) {
+      const parsed = parse(`Jordan Ellis
+EXPERIENCE
+${prose}
+Mar 2021 - Present
+- Led migration cutting p99 from 840ms to 210ms`);
+
+      expect(parsed.roles[0]?.title).toBe("(title not detected)");
+    }
+  });
+
+  it("captures languages and continuation lines under a list label", () => {
+    const parsed = parse(`Jordan Ellis
+jordan@example.com
+
+Experience
+Staff Engineer, Northwind
+Mar 2021 - Present
+- Led migration cutting p99 from 840ms to 210ms
+
+Languages: English, German
+Technologies:
+Kafka
+PostgreSQL`);
+
+    expect(parsed.languages).toEqual(["English", "German"]);
+    expect(parsed.skills).toEqual(["Kafka", "PostgreSQL"]);
+    expect(parsed.unparsedLines).toHaveLength(0);
+  });
+
+  it("reads a languages heading with proficiency levels", () => {
+    const parsed = parse(`Jordan Ellis
+LANGUAGES
+English (native), German (B2), Spanish (A2)`);
+
+    expect(parsed.languages).toEqual(["English (native)", "German (B2)", "Spanish (A2)"]);
+  });
 });

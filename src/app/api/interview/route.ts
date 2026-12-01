@@ -24,6 +24,7 @@ function emptyParsed(): ParsedResume {
     skills: [],
     education: [],
     certifications: [],
+    languages: [],
     projects: [],
     unparsedLines: [],
     provenance: [],
