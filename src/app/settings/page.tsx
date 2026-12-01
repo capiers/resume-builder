@@ -6,6 +6,7 @@ import { api } from "@/components/client";
 import { IconAlert, IconCheckCircle, IconGauge, IconInfo, IconRefresh, IconShield } from "@/components/icons";
 import { PageHeader } from "@/components/ui";
 import { ContactVault } from "@/components/contact-vault";
+import { SavePanel } from "@/components/save-panel";
 
 interface ModelChoice {
   provider: string;
@@ -90,6 +91,11 @@ export default function SettingsPage() {
           provider key is missing — which is exactly when a user comes looking. */}
       <div className="stack mb-16">
         <ContactVault />
+      </div>
+
+      {/* Where finished resumes go. Set once here, used by every save afterwards. */}
+      <div className="stack mb-16">
+        <SavePanel />
       </div>
 
       {data && (

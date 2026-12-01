@@ -17,6 +17,7 @@ import {
 } from "@/components/icons";
 import { ResumeDocument } from "@/components/resume-document";
 import { ResumeEditor } from "@/components/resume-editor";
+import { SavePanel } from "@/components/save-panel";
 import { draftFromResume, type ResumeEditDraft } from "@/lib/workers/resume-editor";
 import { hiddenSections } from "@/lib/workers/render-plan";
 import { EmptyState, PageHeader } from "@/components/ui";
@@ -795,6 +796,14 @@ export default function TailorPage() {
                   ) : (
                     <ResumeDocument resume={result.resume} />
                   )}
+
+                  {/* Saving to disk belongs next to the document it saves, not only in Settings. */}
+                  {!editing && (
+                    <div style={{ marginTop: 16 }}>
+                      <SavePanel variant="compact" />
+                    </div>
+                  )}
+
                   {result.verification && result.verification.findings.length > 0 && (
                     <div className="alert bad mt-16">
                       <strong>Needs attention</strong>

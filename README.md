@@ -129,6 +129,35 @@ typography, heading treatment and spacing, never in which facts appear:
 A test asserts that switching template leaves the bullet text byte-identical, so a style change
 cannot silently drop content.
 
+## Saving a resume to your hard drive
+
+The download buttons hand your browser one copy, in whichever folder it decides. **Save to disk**
+is the durable version: it writes the formats you pick into the folder you choose, and remembers
+what it wrote.
+
+- **Folder.** Set once in Settings → *Save to your hard drive*, or with **Choose…**, which opens the
+  Windows folder picker. Types work too. Left empty, files go to `Documents\Resume Builder`.
+- **Formats.** PDF, DOCX, Markdown and plain text — any combination, at least one.
+- **File name.** A template with `{name}`, `{company}`, `{role}` and `{date}`, so a folder of
+  applications stays legible: `Jordan Ellis - Northwind Payments - 2026-11-30.pdf`.
+- **Auto-save.** Optional: save automatically whenever a resume is rebuilt, so the folder always
+  holds the current version.
+
+Two guarantees the code enforces and the tests check:
+
+- **A save never overwrites a file.** An existing name gets a number — `cv.pdf`, `cv (2).pdf` — so an
+  older version sent to an employer is never replaced. Writes use `wx`, so the promise holds even if
+  another program creates the file at the same moment.
+- **A file name can never be a path.** Each token is sanitised and the result reduced to a single
+  segment, so a template like `../../escaped` writes inside the chosen folder rather than above it.
+  Windows-illegal characters, trailing dots and reserved device names (`CON`, `NUL`, `LPT1`) are
+  handled too.
+
+Everything is written by the local app; nothing is uploaded. A failed save (missing drive, read-only
+folder, full disk) is reported in plain words naming the folder, and an auto-save failure never fails
+the build you asked for. **Open folder** and **Show** reveal a saved file using only paths this app
+recorded, so the endpoint cannot be used to launch an arbitrary path on the machine.
+
 ## Importing a resume that does not match the expected shape
 
 There is no required template. The importer reads PDF, DOCX, Markdown, pasted text and plain text,

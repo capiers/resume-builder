@@ -1122,3 +1122,38 @@ details.prov summary:hover { color: var(--ink-2); }
 /* The accent the user picked, used by the on-screen preview's heading rules. */
 .doc-page { --doc-accent: var(--brand); }
 .doc-section-title { color: var(--doc-accent); }
+
+/* ---- saved files list ------------------------------------------------- */
+.saved-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.saved-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+/* The file name is the thing a person looks for, so it takes the room and the meta wraps. */
+.saved-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.saved-meta {
+  font-size: 11.5px;
+  color: #6b6f7c;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.chip.strong { background: var(--brand-soft); color: var(--brand-ink); font-weight: 600; }
