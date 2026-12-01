@@ -8,6 +8,7 @@ import type { ProvenanceMapEntry, TailoredResume, TailoredBullet, TailoredRole }
 import { TailoredResumeSchema } from "../schemas/tailored";
 import { buildCoverage } from "./coverage";
 import { rangeToLabel } from "../ingest/text";
+import { loadContacts } from "../privacy/vault";
 import type { TailorOptions } from "./resume-tailor";
 
 /**
@@ -134,6 +135,37 @@ export interface AiTailorResult {
   /** True when the model output failed the guard and the deterministic tailor was used. */
   usedFallback: boolean;
   telemetry: ModelTelemetry;
+}
+
+/**
+ * A tailored resume's header comes from the vault when it has values, so the user
+ * maintains their address and phone in exactly one place. Whatever the profile already
+ * holds is the fallback, which keeps older workspaces working.
+ */
+async function headerFor(profile: CandidateProfile): Promise<{
+  name: string;
+  email: string;
+  phone: string;
+  location: string;
+  links: string[];
+}> {
+  const contacts = await loadContacts().catch(() => null);
+  if (!contacts) {
+    return {
+      name: profile.identity.name,
+      email: profile.identity.email,
+      phone: profile.identity.phone,
+      location: profile.identity.location,
+      links: profile.identity.links,
+    };
+  }
+  return {
+    name: contacts.fullName || profile.identity.name,
+    email: contacts.email || profile.identity.email,
+    phone: contacts.phone || contacts.mobile || profile.identity.phone,
+    location: contacts.city || contacts.region || profile.identity.location,
+    links: contacts.links.length ? contacts.links : profile.identity.links,
+  };
 }
 
 export async function tailorResumeWithModel(input: {
@@ -347,12 +379,8 @@ export async function tailorResumeWithModel(input: {
     targetLength: options.targetLength,
     layout: options.layout,
     identity: {
-      name: profile.identity.name,
+      ...(await headerFor(profile)),
       headline: profile.identity.headline,
-      email: profile.identity.email,
-      phone: profile.identity.phone,
-      location: profile.identity.location,
-      links: profile.identity.links,
     },
     summary: safeSummary,
     roles: roleOut,
