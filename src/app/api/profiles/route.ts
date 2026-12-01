@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { ZodError, z } from "zod";
 import {
   PROFILE_COLORS,
+  adoptLegacyWorkspace,
   deleteResume,
   listProfiles,
   listResumes,
@@ -42,6 +43,9 @@ const PatchBody = z.object({
 
 /** Every profile, with a compact view of its resumes. */
 export async function GET(): Promise<Response> {
+  // Adopt work saved before profiles existed, so a returning user sees their data rather
+  // than an empty list. Idempotent, so calling it on every list is safe.
+  await adoptLegacyWorkspace().catch(() => null);
   const profiles = await listProfiles();
   const detailed = await Promise.all(
     profiles.map(async (entry) => {

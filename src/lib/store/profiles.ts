@@ -61,6 +61,42 @@ export function newId(prefix: string): string {
   return `${prefix}-${stamp}${rand}`;
 }
 
+/** The workspace that existed before profiles did. */
+const LEGACY_WORKSPACE = "default";
+
+/**
+ * Adopt the pre-profiles workspace into the index.
+ *
+ * Before this feature every user's work was in a single `default` workspace with no name. If
+ * that file exists and the index does not mention it, the picker would show nothing and the
+ * user's history would look gone. It is registered once, under their own name where one is
+ * stored, so it appears as an ordinary profile.
+ */
+export async function adoptLegacyWorkspace(): Promise<ProfileSummary | null> {
+  const profiles = await listProfiles();
+  if (profiles.some((p) => p.id === LEGACY_WORKSPACE)) return null;
+
+  // Nothing to adopt when the legacy file was never created.
+  try {
+    await fs.stat(path.join(dataDir(), `${LEGACY_WORKSPACE}.json`));
+  } catch {
+    return null;
+  }
+
+  let name = "My profile";
+  try {
+    const raw = JSON.parse(await fs.readFile(path.join(dataDir(), `${LEGACY_WORKSPACE}.json`), "utf8")) as {
+      profile?: { identity?: { name?: string } };
+    };
+    const candidate = raw.profile?.identity?.name?.trim();
+    if (candidate) name = candidate;
+  } catch {
+    // A readable name is a nicety; a corrupt file still gets registered so it is visible.
+  }
+
+  return upsertProfile({ id: LEGACY_WORKSPACE, name, color: "indigo" });
+}
+
 function indexFile(): string {
   return path.join(dataDir(), "profiles.json");
 }

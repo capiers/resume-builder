@@ -4,6 +4,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import {
   activeResume,
+  adoptLegacyWorkspace,
   addResume,
   deleteResume,
   listProfiles,
@@ -85,6 +86,43 @@ describe("the profile index", () => {
     await fs.writeFile(path.join(dir, "profiles.json"), "{ not json", "utf8");
     // A corrupt list must not break the picker; it reads as empty.
     expect(await listProfiles()).toEqual([]);
+  });
+});
+
+describe("work saved before profiles existed", () => {
+  it("adopts the legacy workspace so it is not hidden", async () => {
+    // A user who has been using the app has a default.json but no index entry.
+    await fs.writeFile(
+      path.join(dir, "default.json"),
+      JSON.stringify({ profile: { identity: { name: "Jordan Ellis" } }, runs: [] }),
+      "utf8",
+    );
+    expect(await listProfiles()).toEqual([]);
+
+    const adopted = await adoptLegacyWorkspace();
+    expect(adopted?.id).toBe("default");
+    // Named after the candidate, so the picker reads sensibly.
+    expect(adopted?.name).toBe("Jordan Ellis");
+
+    const list = await listProfiles();
+    expect(list.map((p) => p.id)).toEqual(["default"]);
+  });
+
+  it("falls back to a generic name when the profile has no name yet", async () => {
+    await fs.writeFile(path.join(dir, "default.json"), JSON.stringify({ runs: [] }), "utf8");
+    expect((await adoptLegacyWorkspace())?.name).toBe("My profile");
+  });
+
+  it("does nothing when there is no legacy workspace", async () => {
+    expect(await adoptLegacyWorkspace()).toBeNull();
+    expect(await listProfiles()).toEqual([]);
+  });
+
+  it("is idempotent, so listing repeatedly does not duplicate it", async () => {
+    await fs.writeFile(path.join(dir, "default.json"), JSON.stringify({ runs: [] }), "utf8");
+    await adoptLegacyWorkspace();
+    await adoptLegacyWorkspace();
+    expect(await listProfiles()).toHaveLength(1);
   });
 });
 
