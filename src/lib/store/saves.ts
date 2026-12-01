@@ -77,7 +77,10 @@ export interface SavedFile {
 /** Characters Windows forbids in a filename, plus control characters. */
 const ILLEGAL = /[<>:"/\\|?*\u0000-\u001f]/g;
 
-/** Windows refuses these names regardless of extension. */
+/**
+ * Windows refuses these names regardless of extension, so "CON.txt" is as unusable as "CON".
+ * The check has to run on the stem, before the extension is appended.
+ */
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 /** Turn any value into something safe as one path segment (never a path). */
@@ -89,10 +92,14 @@ export function safeSegment(value: string): string {
     .replace(/\s+/g, " ")
     .trim();
   // ".." carries no meaning in a filename and only looks like traversal.
-  cleaned = cleaned.replace(/\.{2,}/g, "-").slice(0, 120);
+  cleaned = cleaned.replace(/\.{2,}/g, "-");
   if (!cleaned) return "Untitled";
-  if (RESERVED.test(cleaned)) return `${cleaned}-file`;
-  return cleaned;
+  // Windows treats "CON" and "CON.txt" as the same device name, so only the stem matters.
+  const stem = cleaned.split(".")[0] ?? cleaned;
+  if (RESERVED.test(stem)) cleaned = `${cleaned}-file`;
+  // Leave room for the folder, the " (12)" suffix and the extension inside MAX_PATH. A
+  // truncated name is better than a save that fails with ENAMETOOLONG.
+  return cleaned.slice(0, 120) || "Untitled";
 }
 
 export function formatDate(now: Date): string {
@@ -182,6 +189,13 @@ export function describeSaveError(error: unknown, directory: string): string {
       return `"${directory}" is on a read-only drive. Choose a folder that can be written to.`;
     case "EBUSY":
       return "A file in that folder is open in another program. Close it and try again.";
+    case "ENAMETOOLONG":
+      return `The full path for "${directory}" is too long for Windows. Choose a folder closer to the drive root, or a shorter file name template.`;
+    case "ENOTDIR":
+      return `Part of "${directory}" is a file, not a folder. Choose a different folder.`;
+    case "EMFILE":
+    case "ENFILE":
+      return "Too many files are open to save right now. Try again in a moment.";
     default:
       return raw || "The resume could not be saved.";
   }
@@ -254,7 +268,12 @@ export async function saveResume(input: {
     } catch (error) {
       throw new SaveError(error, directory);
     }
-    if (!written) throw new Error(`Could not write a free ${format} filename in "${directory}".`);
+    if (!written) {
+      throw new SaveError(
+        Object.assign(new Error("Three collisions in a row."), { code: "EBUSY" }),
+        directory,
+      );
+    }
     saved.push(record(written, format, body.length, now, input, company));
   }
 
