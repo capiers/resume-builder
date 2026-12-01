@@ -196,6 +196,16 @@ describe("file naming", () => {
     expect(safeSegment("CON")).toBe("CON-file");
     expect(safeSegment("lpt1")).toBe("lpt1-file");
     expect(safeSegment("nul")).toBe("nul-file");
+    // Windows treats these as the device regardless of extension.
+    expect(safeSegment("CON.txt")).toBe("CON.txt-file");
+    expect(safeSegment("aux.md")).toBe("aux.md-file");
+  });
+
+  it("keeps a long name inside the Windows path limit", () => {
+    const long = "a".repeat(400);
+    const result = safeSegment(long);
+    expect(result.length).toBeLessThanOrEqual(120);
+    expect(result.length).toBeGreaterThan(0);
   });
 
   it("cannot escape the target folder through the template", async () => {
