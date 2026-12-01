@@ -33,13 +33,17 @@ export function detectFormat(filename: string, declared?: string): ExtractedDocu
 async function extractPdf(bytes: Uint8Array, diagnostics: string[]): Promise<string> {
   const { extractText, getDocumentProxy } = await import("unpdf");
   const pdf = await getDocumentProxy(bytes);
+  // mergePages reads every page. A resume is routinely several pages, so nothing here caps the
+  // count or trims the text: a 12-page CV arrives as 12 pages of text.
   const { text, totalPages } = await extractText(pdf, { mergePages: true });
   diagnostics.push(`pdf: extracted ${totalPages} page(s)`);
   const joined = Array.isArray(text) ? text.join("\n") : text;
-  const density = joined.replace(/\s/g, "").length / Math.max(1, totalPages);
-  if (density < 120) {
+  const chars = joined.replace(/\s/g, "").length;
+  // The warning is about *unreadable* text, not short pages: a dense one-page resume or a
+  // sparse multi-page one are both normal. Only say something when it found nearly nothing.
+  if (chars < 200) {
     diagnostics.push(
-      "pdf: unusually little text per page - the file may be a scan or use text-in-graphics; paste raw text instead",
+      "pdf: almost no text could be read - the file is probably a scan or uses text drawn as images; paste the text instead",
     );
   }
   return joined;
