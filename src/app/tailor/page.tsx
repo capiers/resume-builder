@@ -740,7 +740,16 @@ export default function TailorPage() {
                       </strong>
                       <p style={{ marginTop: 4 }}>
                         {hiddenSections(result.resume)
-                          .map((key) => SECTION_TITLES[key])
+                          .map((key) => {
+                            // Custom sections are keyed "custom:<id>"; show their real title.
+                            if (key.startsWith("custom:")) {
+                              const id = key.slice("custom:".length);
+                              return (
+                                result.resume.customSections.find((section) => section.id === id)?.title ?? "Untitled section"
+                              );
+                            }
+                            return SECTION_TITLES[key as keyof typeof SECTION_TITLES] ?? key;
+                          })
                           .join(", ")}{" "}
                         kept, but not printed.{" "}
                         <button
@@ -754,8 +763,7 @@ export default function TailorPage() {
                             setEditing(true);
                             setTab("preview");
                           }}
-                        >
-                          Add them back
+                        >                          Add them back
                         </button>
                       </p>
                     </div>
