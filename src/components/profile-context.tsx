@@ -20,13 +20,35 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
  */
 
 const STORAGE_KEY = "resume-builder.activeProfile";
+/**
+ * Where the chosen profile is now kept.
+ *
+ * The old key held a bare id, and the sidebar used to write one into it the moment the app
+ * loaded — so a value under it may record a profile the user never picked. It is therefore
+ * treated as untrusted and discarded once. A value under the v2 key is only ever written by an
+ * explicit choice or by creating a profile.
+ */
+const CHOSEN_KEY = "resume-builder.chosenProfile.v2";
 export const PROFILE_CHANGED_EVENT = "resume-builder:profile-changed";
+
+function forget(value: string): void {
+  try {
+    window.localStorage.removeItem(value);
+  } catch {
+    // Nothing to forget in a browser that refuses storage.
+  }
+}
 
 /** Read the active profile id outside React (used by the api helper). Null when none is chosen. */
 export function currentProfileId(): string | null {
   if (typeof window === "undefined") return null;
   try {
-    return window.localStorage.getItem(STORAGE_KEY) || null;
+    // Drop a selection the old build may have made on the user's behalf, once.
+    if (window.localStorage.getItem(STORAGE_KEY)) forget(STORAGE_KEY);
+    const chosen = window.localStorage.getItem(CHOSEN_KEY);
+    if (!chosen) return null;
+    const parsed = JSON.parse(chosen) as { id?: unknown };
+    return typeof parsed?.id === "string" && parsed.id ? parsed.id : null;
   } catch {
     return null;
   }
@@ -34,8 +56,9 @@ export function currentProfileId(): string | null {
 
 export function setCurrentProfileId(id: string | null): void {
   try {
-    if (id) window.localStorage.setItem(STORAGE_KEY, id);
-    else window.localStorage.removeItem(STORAGE_KEY);
+    forget(STORAGE_KEY);
+    if (id) window.localStorage.setItem(CHOSEN_KEY, JSON.stringify({ id }));
+    else forget(CHOSEN_KEY);
   } catch {
     // A browser with storage disabled still works, it just forgets on reload.
   }
