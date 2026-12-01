@@ -159,17 +159,19 @@ host-launched child process (Claude Desktop or any MCP client spawns it), and th
 never starts, imports or supervises it. The two share nothing but the workspace JSON on disk —
 which is why a resume tailored in the UI is the one `resume://current` returns.
 
-`mcp/server.mjs` is generated, not committed, so a fresh clone has to build it once:
+The bundle is **committed**, so the server ships with the app and needs no build step on the
+user's machine. It is self-contained (dependencies are inlined), so it runs with no
+`node_modules` present. Regenerate it after changing `src/mcp/`:
 
 ```bash
-npm install          # postinstall builds mcp/server.mjs automatically
-npm run build:mcp    # or build it explicitly
+npm run build:mcp    # rewrites mcp/server.mjs
 npm run mcp:smoke    # full workflow over real MCP stdio
 ```
 
-`postinstall` downgrades to a warning if the bundler is unavailable, so a missing bundle can
-never break an install. If `mcp/server.mjs` is absent when a client launches the server, Node
-fails with `Cannot find module` — that means the build step has not run, nothing else.
+`npm install` also rebuilds it via `postinstall`, and `tests/mcp/bundle.test.ts` fails if the
+committed file drifts from `src/mcp/server.ts` — a stale bundle is caught in CI rather than by a
+user. If `mcp/server.mjs` is missing, that test and `Cannot find module` at launch both point at
+the same fix: run the build.
 
 Host configuration (Claude Desktop, or any MCP client) — see `mcp/config.example.json`:
 
