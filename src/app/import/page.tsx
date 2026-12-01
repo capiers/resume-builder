@@ -12,23 +12,33 @@ import {
   IconFile,
   IconInfo,
   IconPencil,
+  IconPlus,
   IconUpload,
 } from "@/components/icons";
 import { EmptyState, StepRail, type StepInfo } from "@/components/ui";
 import type { CandidateProfile, OpenQuestion } from "@/lib/schemas/profile";
-import { NeedsProfile, useProfileGate } from "@/components/needs-profile";
+import { setCurrentProfileId, useProfile } from "@/components/profile-context";
+
+interface IngestPreview {
+  sourceLabel: string;
+  diagnostics: string[];
+  sections: Array<{ kind: string; label: string }>;
+  unparsedLines: string[];
+  roleCount: number;
+  suggestedName: string;
+  /** Identity as detected, shown in the preview before any profile exists. */
+  identity?: { name: string; headline: string; email: string; phone: string };
+  counts: { roles: number; bullets: number; skills: number; education: number };
+}
 
 interface IngestResponse {
   ok: boolean;
-  profile: CandidateProfile;
-  questions: OpenQuestion[];
-  parsed: {
-    sourceLabel: string;
-    diagnostics: string[];
-    sections: Array<{ kind: string; label: string }>;
-    unparsedLines: string[];
-    roleCount: number;
-  };
+  /** True when the resume was read but nothing was saved, because there is no profile yet. */
+  needsProfile?: boolean;
+  profile?: CandidateProfile;
+  questions?: OpenQuestion[];
+  preview?: IngestPreview;
+  parsed?: IngestPreview;
 }
 
 const ACCEPTED = ".pdf,.docx,.txt,.md";
@@ -49,6 +59,10 @@ export default function ImportPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<IngestResponse | null>(null);
+  // Set when a resume was read but no profile exists yet: the app then offers to create one.
+  const [pendingImport, setPendingImport] = useState<IngestResponse | null>(null);
+  const [profileName, setProfileName] = useState("");
+  const [creating, setCreating] = useState(false);
 
   function acceptFile(next: File | null) {
     setFile(next);
@@ -74,6 +88,13 @@ export default function ImportPage() {
         });
       }
       setResult(response);
+      // Read-only preview: the user is offered a profile instead of one being made silently.
+      if (response.needsProfile) {
+        setPendingImport(response);
+        // Prefill the name from the resume, so creating the profile is one click. It stays
+        // editable because the detected name can be wrong.
+        setProfileName((current) => current || response.preview?.suggestedName || "");
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -81,12 +102,76 @@ export default function ImportPage() {
     }
   }
 
+  /**
+   * Turn a previewed import into a profile the user names.
+   *
+   * The file is re-sent after the profile exists because the parse is deterministic, so the
+   * result is identical to what the preview promised — and it keeps the ingest route with one
+   * code path for "save into a profile".
+   */
+  async function createFromImport() {
+    if (!pendingImport) return;
+    const name = profileName.trim();
+    if (!name) return;
+    setCreating(true);
+    setError(null);
+    try {
+      const created = await api<{ ok: boolean; profile: { id: string; name: string } }>("/api/profiles", {
+        method: "POST",
+        body: JSON.stringify({ name }),
+      });
+      setProfile(created.profile.id);
+      setCurrentProfileId(created.profile.id);
+
+      let response: IngestResponse;
+      if (file) {
+        const form = new FormData();
+        form.append("file", file);
+        response = await api<IngestResponse>("/api/ingest", { method: "POST", body: form });
+      } else {
+        response = await api<IngestResponse>("/api/ingest", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text }),
+        });
+      }
+      setResult(response);
+      setPendingImport(null);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setCreating(false);
+    }
+  }
+
   const ready = Boolean(file) || text.trim().length >= 40;
 
-  // A new person has to choose or create a profile before this screen can do anything.
-  // Without this the page would try to read a workspace that does not exist yet.
-  const { hasProfile: profileChosen } = useProfileGate();
-  if (!profileChosen) return <NeedsProfile />;
+  /**
+   * One shape for both outcomes: a resume saved into a profile, and a resume read before any
+   * profile exists. The results panel then has a single thing to render, and the only
+   * difference is whether it can show the "create a profile" offer.
+   */
+  const view = result
+    ? {
+        name: result.profile?.identity.name ?? result.preview?.identity?.name ?? "",
+        headline: result.profile?.identity.headline ?? result.preview?.identity?.headline ?? "",
+        email: result.profile?.identity.email ?? result.preview?.identity?.email ?? "",
+        phone: result.profile?.identity.phone ?? result.preview?.identity?.phone ?? "",
+        roles: result.profile?.roles.length ?? result.preview?.counts.roles ?? 0,
+        skills: result.profile?.skills.length ?? result.preview?.counts.skills ?? 0,
+        evidence: result.profile?.provenance.length ?? 0,
+        sections: result.preview?.sections ?? result.parsed?.sections ?? [],
+        unparsedLines: result.preview?.unparsedLines ?? result.parsed?.unparsedLines ?? [],
+        diagnostics: result.preview?.diagnostics ?? result.parsed?.diagnostics ?? [],
+        roleCount: result.preview?.roleCount ?? result.parsed?.roleCount ?? 0,
+        saved: Boolean(result.profile),
+      }
+    : null;
+
+  // Importing is the one thing a new person must be able to do without first choosing a
+  // profile: the resume itself is what creates one. The workspace is therefore optional here,
+  // unlike every other screen.
+  const { setProfile } = useProfile();
 
   return (
     <>
@@ -253,47 +338,85 @@ export default function ImportPage() {
         <section className="card">
           <div className="card-head">
             <span className="card-title">What we found</span>
-            {result && (
+            {view && (
               <span className="badge good">
                 <IconCheckCircle size={12} />
-                {result.parsed.roleCount} role{result.parsed.roleCount === 1 ? "" : "s"} detected
+                {view.roleCount} role{view.roleCount === 1 ? "" : "s"} detected
               </span>
             )}
           </div>
           <div className="card-body stack">
-            {!result && (
+            {!view && (
               <EmptyState icon={<IconFile size={18} />} title="Waiting for your resume">
                 Add a file or paste your text on the left. Results appear here, and you will be able to
                 jump straight into the interview.
               </EmptyState>
             )}
 
-            {result && (
+            {view && (
               <>
+                {/* No profile yet: reading worked, so offer to keep it rather than making one
+                    silently. This is the moment the app asks. */}
+                {!view.saved && pendingImport && (
+                  <div className="alert good" role="status">
+                    <strong>
+                      That imported cleanly — {view.roleCount} role{view.roleCount === 1 ? "" : "s"} found.
+                    </strong>
+                    <p style={{ marginTop: 4 }}>
+                      Save it into a new profile to keep it, or look at the result without saving. A profile
+                      holds this resume and every one you tailor from it.
+                    </p>
+                    <div className="row mt-16" style={{ gap: 8, flexWrap: "wrap" }}>
+                      <input
+                        type="text"
+                        aria-label="Name for the new profile"
+                        value={profileName}
+                        placeholder="Profile name"
+                        onChange={(event) => setProfileName(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") void createFromImport();
+                        }}
+                        style={{ maxWidth: 280 }}
+                      />
+                      <button
+                        className="button primary"
+                        onClick={() => void createFromImport()}
+                        disabled={!profileName.trim() || creating}
+                      >
+                        {creating ? <span className="spin" /> : <IconPlus size={15} />}
+                        Create profile from this resume
+                      </button>
+                      <button className="button ghost" onClick={() => setPendingImport(null)} disabled={creating}>
+                        Not now
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <dl className="kv">
                   <dt>Name</dt>
-                  <dd>{result.profile.identity.name || <span className="muted">Not detected</span>}</dd>
+                  <dd>{view.name || <span className="muted">Not detected</span>}</dd>
                   <dt>Headline</dt>
-                  <dd>{result.profile.identity.headline || <span className="muted">Not detected</span>}</dd>
+                  <dd>{view.headline || <span className="muted">Not detected</span>}</dd>
                   <dt>Contact</dt>
                   <dd>
-                    {[result.profile.identity.email, result.profile.identity.phone]
+                    {[view.email, view.phone]
                       .filter(Boolean)
                       .join(" \u00b7 ") || <span className="muted">Missing</span>}
                   </dd>
                   <dt>Roles</dt>
-                  <dd>{result.profile.roles.length}</dd>
+                  <dd>{view.roles}</dd>
                   <dt>Skills</dt>
-                  <dd>{result.profile.skills.length}</dd>
+                  <dd>{view.skills}</dd>
                   <dt>Evidence</dt>
-                  <dd>{result.profile.provenance.length} quoted lines</dd>
+                  <dd>{view.evidence} quoted lines</dd>
                 </dl>
 
                 <div>
                   <div className="section-label">Sections recognised</div>
                   <div className="row" style={{ gap: 6 }}>
-                    {result.parsed.sections.length ? (
-                      result.parsed.sections.map((section) => (
+                    {view.sections.length ? (
+                      view.sections.map((section) => (
                         <span className="chip" key={section.label}>
                           {section.label}
                         </span>
@@ -306,34 +429,34 @@ export default function ImportPage() {
                   </div>
                 </div>
 
-                {result.parsed.diagnostics.length > 0 && (
+                {view.diagnostics.length > 0 && (
                   <div className="alert warn">
                     <strong style={{ display: "flex", alignItems: "center", gap: 6 }}>
                       <IconAlert size={13} />
                       Worth a quick check
                     </strong>
                     <ul>
-                      {result.parsed.diagnostics.map((d) => (
+                      {view.diagnostics.map((d) => (
                         <li key={d}>{d}</li>
                       ))}
                     </ul>
                   </div>
                 )}
 
-                {result.questions.length > 0 && (
+                {(result?.questions?.length ?? 0) > 0 && (
                   <div className="alert info">
-                    <strong>{result.questions.length} quick questions ready.</strong> They target the
+                    <strong>{result?.questions?.length} quick questions ready.</strong> They target the
                     strongest gaps in your resume, starting with missing numbers.
                   </div>
                 )}
 
-                {result.parsed.unparsedLines.length > 0 && (
+                {view.unparsedLines.length > 0 && (
                   <details>
                     <summary className="small muted" style={{ cursor: "pointer" }}>
-                      {result.parsed.unparsedLines.length} line(s) outside recognised sections
+                      {view.unparsedLines.length} line(s) outside recognised sections
                     </summary>
                     <pre className="dump" style={{ marginTop: 8 }}>
-                      {result.parsed.unparsedLines.join("\n")}
+                      {view.unparsedLines.join("\n")}
                     </pre>
                   </details>
                 )}
@@ -343,7 +466,8 @@ export default function ImportPage() {
         </section>
       </div>
 
-      {result && (
+      {/* Only when the import was actually saved: with no profile there is nothing to interview. */}
+      {view?.saved && (
         <div
           className="card row-between row"
           style={{ padding: "18px 20px", marginTop: 16, gap: 18, borderColor: "#c5e8d8" }}
@@ -354,7 +478,7 @@ export default function ImportPage() {
             </div>
             <div style={{ fontSize: 14, fontWeight: 600 }}>Enrich your profile</div>
             <div className="hint">
-              Answer {result.questions.length || "a few"} short questions to turn vague lines into
+              Answer {result?.questions?.length || "a few"} short questions to turn vague lines into
               quantified achievements.
             </div>
           </div>
