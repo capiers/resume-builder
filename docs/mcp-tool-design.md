@@ -154,10 +154,22 @@ response. This is what proves the bundle is loadable and the schemas are valid M
 
 ## 5. Running it
 
+The app itself does **not** load this server. They are deliberately separate: the server is a
+host-launched child process (Claude Desktop or any MCP client spawns it), and the Next.js app
+never starts, imports or supervises it. The two share nothing but the workspace JSON on disk —
+which is why a resume tailored in the UI is the one `resume://current` returns.
+
+`mcp/server.mjs` is generated, not committed, so a fresh clone has to build it once:
+
 ```bash
-npm run build:mcp          # writes mcp/server.mjs
-npm run mcp:smoke          # full workflow over real MCP stdio
+npm install          # postinstall builds mcp/server.mjs automatically
+npm run build:mcp    # or build it explicitly
+npm run mcp:smoke    # full workflow over real MCP stdio
 ```
+
+`postinstall` downgrades to a warning if the bundler is unavailable, so a missing bundle can
+never break an install. If `mcp/server.mjs` is absent when a client launches the server, Node
+fails with `Cannot find module` — that means the build step has not run, nothing else.
 
 Host configuration (Claude Desktop, or any MCP client) — see `mcp/config.example.json`:
 
