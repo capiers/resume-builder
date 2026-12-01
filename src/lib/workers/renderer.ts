@@ -1,5 +1,6 @@
 import type { TailoredResume } from "../schemas/tailored";
-import { ACCENT, INK, MUTED, styleFor } from "./resume-styles";
+import { INK, MUTED, accentHex, parseAccent, styleWithOverrides } from "./resume-styles";
+import { planResume } from "./render-plan";
 
 export interface LayoutLint {
   warnings: string[];
@@ -37,63 +38,38 @@ function contactLine(resume: TailoredResume): string {
 /**
  * Markdown export is the document the user sends to an employer, so it contains
  * only resume content. Coverage gaps are surfaced through the API and UI instead.
+ *
+ * Every renderer walks `planResume` rather than the resume's own fields, so the order,
+ * headings and sections the user arranged in the editor are exactly what prints.
  */
 export function renderMarkdown(resume: TailoredResume, options: { includeGaps?: boolean } = {}): string {
+  const plan = planResume(resume);
   const out: string[] = [];
-  out.push(`# ${resume.identity.name || "Candidate"}`);
-  if (resume.identity.headline) out.push(`**${resume.identity.headline}**`);
-  const contact = contactLine(resume);
-  if (contact) out.push(contact);
+  out.push(`# ${plan.name || "Candidate"}`);
+  if (plan.headline) out.push(`**${plan.headline}**`);
+  if (plan.contact.length) out.push(plan.contact.join(" | "));
   out.push("");
 
-  if (resume.summary.text) {
-    out.push("## Summary", "", resume.summary.text, "");
-  }
-
-  if (resume.skills.length) {
-    out.push("## Skills", "", resume.skills.join(", "), "");
-  }
-
-  if (resume.roles.length) {
-    out.push("## Experience", "");
-    for (const role of resume.roles) {
-      const header = [role.title, role.organization].filter(Boolean).join(" - ");
-      out.push(`### ${header}`);
-      const meta = [role.dates, role.location].filter(Boolean).join(" | ");
-      if (meta) out.push(`*${meta}*`);
+  for (const block of plan.blocks) {
+    out.push(`## ${block.title}`, "");
+    if (block.kind === "summary") {
+      out.push(block.text, "");
+    } else if (block.kind === "skills" || block.kind === "inline") {
+      out.push(block.items.join(", "), "");
+    } else if (block.kind === "bullets") {
+      for (const item of block.items) out.push(`- ${item}`);
       out.push("");
-      for (const bullet of role.bullets) out.push(`- ${bullet.text}`);
-      out.push("");
+    } else {
+      for (const role of block.roles) {
+        const header = [role.title, role.organization].filter(Boolean).join(" - ");
+        out.push(`### ${header}`);
+        const meta = [role.dates, role.location].filter(Boolean).join(" | ");
+        if (meta) out.push(`*${meta}*`);
+        out.push("");
+        for (const bullet of role.bullets) out.push(`- ${bullet.text}`);
+        out.push("");
+      }
     }
-  }
-
-  if (resume.education.length) {
-    out.push("## Education", "");
-    for (const edu of resume.education) out.push(`- ${edu}`);
-    out.push("");
-  }
-  if (resume.certifications.length) {
-    out.push("## Certifications", "");
-    for (const cert of resume.certifications) out.push(`- ${cert}`);
-    out.push("");
-  }
-  if (resume.extras.projects.length) {
-    out.push("## Projects", "");
-    for (const project of resume.extras.projects) out.push(`- ${project}`);
-    out.push("");
-  }
-  if (resume.extras.awards.length) {
-    out.push("## Awards", "");
-    for (const award of resume.extras.awards) out.push(`- ${award}`);
-    out.push("");
-  }
-  if (resume.extras.publications.length) {
-    out.push("## Publications", "");
-    for (const pub of resume.extras.publications) out.push(`- ${pub}`);
-    out.push("");
-  }
-  if (resume.extras.languages.length) {
-    out.push("## Languages", "", resume.extras.languages.join(", "), "");
   }
 
   if (options.includeGaps && resume.gaps.length) {
@@ -105,11 +81,11 @@ export function renderMarkdown(resume: TailoredResume, options: { includeGaps?: 
 }
 
 export function renderPlainText(resume: TailoredResume): string {
+  const plan = planResume(resume);
   const out: string[] = [];
-  out.push((resume.identity.name || "CANDIDATE").toUpperCase());
-  if (resume.identity.headline) out.push(resume.identity.headline);
-  const contact = contactLine(resume);
-  if (contact) out.push(contact);
+  out.push((plan.name || "CANDIDATE").toUpperCase());
+  if (plan.headline) out.push(plan.headline);
+  if (plan.contact.length) out.push(plan.contact.join(" | "));
   out.push("");
 
   const section = (title: string) => {
@@ -117,61 +93,39 @@ export function renderPlainText(resume: TailoredResume): string {
     out.push("-".repeat(title.length));
   };
 
-  if (resume.summary.text) {
-    section("Summary");
-    out.push(resume.summary.text, "");
-  }
-  if (resume.skills.length) {
-    section("Skills");
-    out.push(resume.skills.join(", "), "");
-  }
-  if (resume.roles.length) {
-    section("Experience");
-    for (const role of resume.roles) {
-      out.push([role.title, role.organization].filter(Boolean).join(" - "));
-      const meta = [role.dates, role.location].filter(Boolean).join(" | ");
-      if (meta) out.push(meta);
-      for (const bullet of role.bullets) out.push(`- ${bullet.text}`);
+  for (const block of plan.blocks) {
+    section(block.title);
+    if (block.kind === "summary") {
+      out.push(block.text);
       out.push("");
+    } else if (block.kind === "skills" || block.kind === "inline") {
+      out.push(block.items.join(", "));
+      out.push("");
+    } else if (block.kind === "bullets") {
+      for (const item of block.items) out.push(`- ${item}`);
+      out.push("");
+    } else {
+      for (const role of block.roles) {
+        out.push([role.title, role.organization].filter(Boolean).join(" - "));
+        const meta = [role.dates, role.location].filter(Boolean).join(" | ");
+        if (meta) out.push(meta);
+        for (const bullet of role.bullets) out.push(`- ${bullet.text}`);
+        out.push("");
+      }
     }
   }
-  if (resume.education.length) {
-    section("Education");
-    for (const edu of resume.education) out.push(`- ${edu}`);
-    out.push("");
-  }
-  if (resume.certifications.length) {
-    section("Certifications");
-    for (const cert of resume.certifications) out.push(`- ${cert}`);
-    out.push("");
-  }
-  if (resume.extras.projects.length) {
-    section("Projects");
-    for (const project of resume.extras.projects) out.push(`- ${project}`);
-    out.push("");
-  }
-  if (resume.extras.awards.length) {
-    section("Awards");
-    for (const award of resume.extras.awards) out.push(`- ${award}`);
-    out.push("");
-  }
-  if (resume.extras.publications.length) {
-    section("Publications");
-    for (const pub of resume.extras.publications) out.push(`- ${pub}`);
-    out.push("");
-  }
-  if (resume.extras.languages.length) {
-    section("Languages");
-    out.push(resume.extras.languages.join(", "));
-    out.push("");
-  }
+
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
 }
-
 /** DOCX: one template-driven single-column layout. No tables or text boxes (ATS-safe). */
 export async function renderDocx(resume: TailoredResume): Promise<Buffer> {
   const { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType, BorderStyle } = await import("docx");
-  const spec = styleFor(resume.style);
+  const spec = styleWithOverrides(resume.style, {
+    accent: resume.accent,
+    density: resume.density,
+    fontScale: resume.fontScale,
+  });
+  const accent = accentHex(resume.accent);
   const serif = spec.font === "serif" ? "Georgia" : "Calibri";
   const children: InstanceType<typeof Paragraph>[] = [];
   const align = spec.centeredHeader ? AlignmentType.CENTER : AlignmentType.LEFT;
@@ -209,7 +163,7 @@ export async function renderDocx(resume: TailoredResume): Promise<Buffer> {
       heading: HeadingLevel.HEADING_2,
       spacing: { before: spec.spaceBeforeSection, after: spec.spaceAfterSection },
       border: spec.sectionRule
-        ? { bottom: { style: BorderStyle.SINGLE, size: 6, color: spec.accentHeadings ? "3C2BD9" : "12131A", space: 2 } }
+        ? { bottom: { style: BorderStyle.SINGLE, size: 6, color: spec.accentHeadings ? accent : "12131A", space: 2 } }
         : undefined,
       children: [
         new TextRun({
@@ -217,7 +171,7 @@ export async function renderDocx(resume: TailoredResume): Promise<Buffer> {
           bold: true,
           size: spec.sectionSize,
           font: serif,
-          color: spec.accentHeadings ? "2A1EA8" : "12131A",
+          color: spec.accentHeadings ? accent : "12131A",
         }),
       ],
     });
@@ -229,52 +183,33 @@ export async function renderDocx(resume: TailoredResume): Promise<Buffer> {
       children: [new TextRun({ text, bold: options.bold, italics: options.italics, size: spec.bodySize, font: serif })],
     });
 
-  if (resume.summary.text) {
-    children.push(heading("Summary"), body(resume.summary.text));
-  }
-  if (resume.skills.length) {
-    children.push(heading("Skills"), body(resume.skills.join(", ")));
-  }
-  if (resume.roles.length) {
-    children.push(heading("Experience"));
-    for (const role of resume.roles) {
-      children.push(
-        new Paragraph({
-          spacing: { before: 140, after: 0 },
-          children: [
-            new TextRun({ text: role.title, bold: true, size: spec.bodySize, font: serif }),
-            new TextRun({ text: role.organization ? ` — ${role.organization}` : "", size: spec.bodySize, font: serif }),
-          ],
-        }),
-      );
-      const meta = [role.dates, role.location].filter(Boolean).join("  ·  ");
-      if (meta) children.push(body(meta, { italics: true }));
-      for (const bullet of role.bullets) children.push(body(bullet.text, { bullet: true }));
+  const plan = planResume(resume);
+  for (const block of plan.blocks) {
+    children.push(heading(block.title));
+    if (block.kind === "summary") {
+      children.push(body(block.text));
+    } else if (block.kind === "skills") {
+      children.push(body(block.items.join(", ")));
+    } else if (block.kind === "inline") {
+      children.push(body(block.items.join(", ")));
+    } else if (block.kind === "bullets") {
+      for (const item of block.items) children.push(body(item, { bullet: true }));
+    } else {
+      for (const role of block.roles) {
+        children.push(
+          new Paragraph({
+            spacing: { before: 140, after: 0 },
+            children: [
+              new TextRun({ text: role.title, bold: true, size: spec.bodySize, font: serif }),
+              new TextRun({ text: role.organization ? ` — ${role.organization}` : "", size: spec.bodySize, font: serif }),
+            ],
+          }),
+        );
+        const meta = [role.dates, role.location].filter(Boolean).join("  ·  ");
+        if (meta) children.push(body(meta, { italics: true }));
+        for (const bullet of role.bullets) children.push(body(bullet.text, { bullet: true }));
+      }
     }
-  }
-  if (resume.extras.projects.length) {
-    children.push(heading("Projects"));
-    for (const project of resume.extras.projects) children.push(body(project, { bullet: true }));
-  }
-  if (resume.education.length) {
-    children.push(heading("Education"));
-    for (const edu of resume.education) children.push(body(edu, { bullet: true }));
-  }
-  if (resume.certifications.length) {
-    children.push(heading("Certifications"));
-    for (const cert of resume.certifications) children.push(body(cert, { bullet: true }));
-  }
-  if (resume.extras.awards.length) {
-    children.push(heading("Awards"));
-    for (const award of resume.extras.awards) children.push(body(award, { bullet: true }));
-  }
-  if (resume.extras.publications.length) {
-    children.push(heading("Publications"));
-    for (const pub of resume.extras.publications) children.push(body(pub, { bullet: true }));
-  }
-  if (resume.extras.languages.length) {
-    children.push(heading("Languages"));
-    children.push(body(resume.extras.languages.join(", ")));
   }
 
   const doc = new Document({
@@ -294,7 +229,12 @@ export async function renderDocx(resume: TailoredResume): Promise<Buffer> {
 export async function renderPdf(resume: TailoredResume): Promise<Uint8Array> {
   const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
   const doc = await PDFDocument.create();
-  const spec = styleFor(resume.style);
+  const spec = styleWithOverrides(resume.style, {
+    accent: resume.accent,
+    density: resume.density,
+    fontScale: resume.fontScale,
+  });
+  const accentRgb = parseAccent(resume.accent);
   const font =
     spec.font === "serif"
       ? await doc.embedFont(StandardFonts.TimesRoman)
@@ -305,7 +245,7 @@ export async function renderPdf(resume: TailoredResume): Promise<Uint8Array> {
       : await doc.embedFont(StandardFonts.HelveticaBold);
   const inkColor = rgb(INK.r, INK.g, INK.b);
   const mutedColor = rgb(MUTED.r, MUTED.g, MUTED.b);
-  const accentColor = rgb(ACCENT.r, ACCENT.g, ACCENT.b);
+  const accentColor = rgb(accentRgb.r, accentRgb.g, accentRgb.b);
 
   const pageWidth = 612;
   const pageHeight = 792;
@@ -384,37 +324,25 @@ export async function renderPdf(resume: TailoredResume): Promise<Uint8Array> {
     }
   };
 
-  const listSection = (title: string, items: string[]) => {
-    if (!items.length) return;
-    section(title);
-    for (const item of items) write(`•  ${item}`, { indent: 8 });
-  };
-
-  if (resume.summary.text) {
-    section("Summary");
-    write(resume.summary.text, { gap: 4 });
-  }
-  if (resume.skills.length) {
-    section("Skills");
-    write(resume.skills.join(", "), { gap: 4 });
-  }
-  if (resume.roles.length) {
-    section("Experience");
-    for (const role of resume.roles) {
-      write([role.title, role.organization].filter(Boolean).join(" — "), { size: spec.bodySize / 2, useBold: true });
-      const meta = [role.dates, role.location].filter(Boolean).join("  ·  ");
-      if (meta) write(meta, { size: spec.contactSize / 2, color: mutedColor });
-      for (const bullet of role.bullets) write(`•  ${bullet.text}`, { indent: 8, gap: 1 });
+  const plan = planResume(resume);
+  for (const block of plan.blocks) {
+    section(block.title);
+    if (block.kind === "summary") {
+      write(block.text, { gap: 4 });
+    } else if (block.kind === "skills" || block.kind === "inline") {
+      write(block.items.join(", "), { gap: 4 });
+    } else if (block.kind === "bullets") {
+      for (const item of block.items) write(`•  ${item}`, { indent: 8 });
       y -= 4;
+    } else {
+      for (const role of block.roles) {
+        write([role.title, role.organization].filter(Boolean).join(" — "), { size: spec.bodySize / 2, useBold: true });
+        const meta = [role.dates, role.location].filter(Boolean).join("  ·  ");
+        if (meta) write(meta, { size: spec.contactSize / 2, color: mutedColor });
+        for (const bullet of role.bullets) write(`•  ${bullet.text}`, { indent: 8, gap: 1 });
+        y -= 4;
+      }
     }
-  }
-  listSection("Projects", resume.extras.projects);
-  listSection("Education", resume.education);
-  listSection("Certifications", resume.certifications);
-  listSection("Awards", resume.extras.awards);
-  listSection("Publications", resume.extras.publications);
-  if (resume.extras.languages.length) {
-    listSection("Languages", [resume.extras.languages.join(", ")]);
   }
 
   return doc.save();

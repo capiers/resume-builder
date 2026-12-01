@@ -1029,3 +1029,96 @@ details.prov summary:hover { color: var(--ink-2); }
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
   html { scroll-behavior: auto; }
 }
+
+/* ---- built-in resume editor ------------------------------------------- */
+/* A two-pane editor: controls on the left, the live document on the right. The preview is
+   drawn from the same render plan the exporters use, so the two cannot disagree. */
+.editor-split {
+  display: grid;
+  grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .editor-split { grid-template-columns: 1fr; }
+}
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface, #fff);
+  overflow: hidden;
+}
+
+.editor-body {
+  max-height: min(70vh, 760px);
+  overflow-y: auto;
+  padding: 14px;
+}
+
+.editor-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2, #fafafa);
+}
+
+.editor-preview {
+  position: sticky;
+  top: 16px;
+}
+
+/* Section order list: index, name, controls on one row. */
+.order-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.order-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.order-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 6px;
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.order-name {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.rule {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 14px 0;
+}
+
+.mb-8 { margin-bottom: 8px; }
+
+/* The accent the user picked, used by the on-screen preview's heading rules. */
+.doc-page { --doc-accent: var(--brand); }
+.doc-section-title { color: var(--doc-accent); }

@@ -71,12 +71,27 @@ job_fetcher_extractor -> coverage -> resume_tailor -> format_renderer -> final c
 
 ## Editing a finished resume
 
-Any tailored resume can be edited in place from the Build screen (`/tailor` → **Edit resume**). Change
-the summary, skills, role titles, employers, dates, locations, and every achievement line; add new
-bullet lines or blank one to remove it.
+Any tailored resume can be edited from the Build screen (`/tailor` → **Edit resume**). The editor and
+the preview sit side by side, and **the preview is drawn from the same render plan the exporters use**,
+so what you arrange is what the PDF, DOCX, TXT and Markdown files print. There are three panels:
 
-**Edits are attributed to you, not the model.** Saving a changed line appends a `user_answer`
-provenance record holding your new text verbatim, and keeps the original quote alongside it. So:
+**Content** — name and headline, summary, role titles, employers, dates and locations, every
+achievement line (edit, add, or blank one to remove it), plus skills, education, certifications,
+projects, awards, publications and languages.
+
+**Sections & order** — reorder any section, hide one without losing its content, add a section of your
+own (Speaking, Volunteering, Patents), and rename any heading (Experience → Employment History). The
+section list is exactly the set the exporters can print, so nothing you arrange here is unrepresentable
+in the file. Hiding removes a section from the print order and keeps its data, so it can be brought back
+without retyping.
+
+**Design** — density (tight/normal/airy), type scale (85–115%), and an accent colour. These change
+presentation only, are clamped in the schema, and are never counted as you asserting a fact.
+
+**Wording is attributed to you, not the model.** Saving a changed line appends a `user_answer`
+provenance record holding your new text verbatim, and keeps the original quote alongside it. A section
+you edited directly (skills, education, certifications, languages, projects, awards, publications) gets
+its own section-level record for the same reason. So:
 
 - the audit trail stays truthful — it shows what you wrote and what the line came from;
 - grounding still passes honestly, rather than being bypassed;
