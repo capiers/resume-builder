@@ -1269,3 +1269,14 @@ details.prov summary:hover { color: var(--ink-2); }
 }
 .profile-switch:hover { border-color: var(--line-strong); }
 .profile-switch-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+
+/* ---- first-run profile picker ----------------------------------------- */
+.profile-pick {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface); cursor: pointer; font-size: 13.5px;
+  transition: border-color 0.12s, background 0.12s;
+}
+.profile-pick:hover { border-color: var(--brand); background: var(--brand-soft); }
+.profile-pick:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.profile-pick-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

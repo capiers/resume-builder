@@ -5,7 +5,8 @@ import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/components/client";
 import { currentProfileId, useProfile } from "@/components/profile-context";
-import { IconLock, IconShield } from "@/components/icons";
+import { IconLock, IconPlus, IconShield } from "@/components/icons";
+import { Tip } from "@/components/tip";
 import type { CandidateProfile } from "@/lib/schemas/profile";
 import type { JobPostingSpec } from "@/lib/schemas/job";
 import type { TailoredResume } from "@/lib/schemas/tailored";
@@ -101,11 +102,26 @@ export function Sidebar() {
         {/* The switcher sits at the top of the navigation because which profile you are in
             changes everything below it. */}
         <div style={{ padding: "0 4px 8px" }}>
-          <Link href="/profiles" className="profile-switch" aria-label={`Current profile: ${activeName}. Manage profiles`}>
-            <span className={`profile-dot ${active?.color ?? "indigo"}`} aria-hidden="true" />
-            <span className="profile-switch-name">{activeName}</span>
-            <span className="profile-meta" aria-hidden="true">
-              {profiles.length > 1 ? `${profiles.length}` : ""}
+          <Tip label="Profiles keep each person's history separate. Switch between them, or add someone new.">
+            <Link href="/profiles" className="profile-switch" aria-label={`Current profile: ${activeName}. Manage profiles`}>
+              <span className={`profile-dot ${active?.color ?? "indigo"}`} aria-hidden="true" />
+              <span className="profile-switch-name">{activeName}</span>
+              <span className="profile-meta" aria-hidden="true">
+                {profiles.length > 1 ? `${profiles.length}` : ""}
+              </span>
+            </Link>
+          </Tip>
+          {/* Always reachable: on a shared machine a second person needs to add themselves
+              without hunting through the step flow. */}
+          <Link
+            href="/profiles"
+            className="profile-switch"
+            style={{ marginTop: 4, color: "var(--brand)", fontSize: 12.5 }}
+            aria-label="Create a new profile"
+          >
+            <IconPlus size={13} />
+            <span className="profile-switch-name" style={{ fontWeight: 500 }}>
+              New profile
             </span>
           </Link>
         </div>

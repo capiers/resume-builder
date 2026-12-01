@@ -7,6 +7,7 @@ import { api, ApiError, type FieldIssue } from "@/components/client";
 import { IconAlert, IconArrowRight, IconCheckCircle, IconInfo, IconPlus, IconTrash } from "@/components/icons";
 import { PageHeader, StepRail, type StepInfo } from "@/components/ui";
 import type { CandidateProfile } from "@/lib/schemas/profile";
+import { NeedsProfile, useProfileGate } from "@/components/needs-profile";
 
 interface RoleDraft {
   key: string;
@@ -239,6 +240,11 @@ export default function BuildPage() {  const router = useRouter();
 
   const achievementCount = roles.reduce((n, role) => n + splitLines(role.achievements).length, 0);
   const canSubmit = name.trim().length > 0;
+
+  // A new person has to choose or create a profile before this screen can do anything.
+  // Without this the page would try to read a workspace that does not exist yet.
+  const { hasProfile: profileChosen } = useProfileGate();
+  if (!profileChosen) return <NeedsProfile />;
 
   return (
     <>
