@@ -51,6 +51,8 @@ export const ParsedResumeSchema = z.object({
   education: z.array(z.object({ credential: z.string(), institution: z.string(), raw: z.string() })),
   certifications: z.array(z.string()),
     languages: z.array(z.string()).optional().default([]),
+    awards: z.array(z.string()).optional().default([]),
+    publications: z.array(z.string()).optional().default([]),
   projects: z.array(z.object({ name: z.string(), description: z.string(), raw: z.string() })),
   unparsedLines: z.array(z.string()),
   provenance: z.array(ProvenanceSchema),
@@ -180,9 +182,13 @@ export function parseResume(input: ParseInput): ParsedResume {
 
   /**
    * True when a role header starts here, judged by a date range on the line itself or within
-   * the next two lines. Used to stop a list label from swallowing the following role.
+   * the next two lines. The line must also read like a header — a bare list value ("Kafka")
+   * is not a role just because a role follows it.
    */
   function looksLikeRoleStart(index: number): boolean {
+    const here = lines[index]?.text ?? "";
+    if (!here.trim() || here.trim().split(/\s+/).length < 2) return false;
+    if (!isHeaderCandidate(here)) return false;
     for (let next = index; next <= index + 2 && next < lines.length; next += 1) {
       if (parseDateRange(lines[next]!.text)) return true;
       if (isBulletLine(lines[next]!.text)) return false;
@@ -198,9 +204,9 @@ export function parseResume(input: ParseInput): ParsedResume {
    */
   const inlineSections: string[] = [];
   const KIND_LABEL =
-    /^(skills?|technical skills|core competencies|competencies|technologies|tools|education|experience|professional experience|work experience|projects?|certifications?|languages?|summary|profile)\s*[:–-]\s*(.+)$/i;
+    /^(skills?|technical skills|core competencies|competencies|technologies|tools|education|experience|professional experience|work experience|projects?|certifications?|languages?|awards?|honou?rs?|achievements?|recognitions?|publications?|papers?|patents?|summary|profile)\s*[:–-]\s*(.+)$/i;
   /** Labels whose values are lists rather than prose paragraphs. */
-  const LIST_KINDS = new Set(["skills", "languages", "certifications", "projects"]);
+  const LIST_KINDS = new Set(["skills", "languages", "certifications", "projects", "awards", "publications"]);
   const INLINE_KIND: Record<string, string> = {
     skill: "skills",
     skills: "skills",
@@ -223,6 +229,22 @@ export function parseResume(input: ParseInput): ParsedResume {
     certifications: "certifications",
     language: "languages",
     languages: "languages",
+    award: "awards",
+    awards: "awards",
+    honour: "awards",
+    honor: "awards",
+    honours: "awards",
+    honors: "awards",
+    achievement: "awards",
+    achievements: "awards",
+    recognition: "awards",
+    recognitions: "awards",
+    publication: "publications",
+    publications: "publications",
+    paper: "publications",
+    papers: "publications",
+    patent: "publications",
+    patents: "publications",
     summary: "summary",
     profile: "summary",
   };
@@ -285,6 +307,12 @@ export function parseResume(input: ParseInput): ParsedResume {
     }
     if (skipUntilNextHeading) {
       skipUntilNextHeading = false;
+    }
+    // A list section (skills, languages) must not absorb a role that follows it. Without
+    // this, "Technologies:" used as a heading swallowed the next role's title and dates.
+    if (LIST_KINDS.has(currentSection) && !isBulletLine(line.text) && looksLikeRoleStart(i)) {
+      currentSection = "experience";
+      listSection = null;
     }
     sectionOf[i] = currentSection;
   }
@@ -570,6 +598,15 @@ export function parseResume(input: ParseInput): ParsedResume {
   );
   for (const language of languages) addProvenance(language, 0.9);
 
+  /** Awards and publications are list sections that were previously parsed then discarded. */
+  const listValues = (kind: string): string[] => {
+    const values = sectionText(kind).concat(inlineValue(kind)).map((l) => stripBulletPrefix(l).trim()).filter(Boolean);
+    for (const value of values) addProvenance(value, 0.9);
+    return values;
+  };
+  const awards = listValues("awards");
+  const publications = listValues("publications");
+
   const unparsedLines = lines
     .filter((_, i) => sectionOf[i] === "custom")
     .map((l) => l.text);
@@ -586,6 +623,8 @@ export function parseResume(input: ParseInput): ParsedResume {
     education,
     certifications,
     languages,
+    awards,
+    publications,
     projects,
     unparsedLines,
     provenance,

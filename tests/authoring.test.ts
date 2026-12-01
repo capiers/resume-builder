@@ -49,6 +49,8 @@ const emptyParse: ParsedResume = {
   education: [],
   certifications: [],
   languages: [],
+  awards: [],
+  publications: [],
   projects: [],
   unparsedLines: [],
   provenance: [],

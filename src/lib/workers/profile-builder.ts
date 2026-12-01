@@ -149,6 +149,8 @@ export function buildProfile(input: {
     certifications: mergeCertifications(base, input.parsed, provLookup),
     // Languages survive a re-import and an interview-only merge alike.
     languages: [...new Set([...base.languages, ...(input.parsed.languages ?? [])])],
+    awards: [...new Set([...base.awards, ...(input.parsed.awards ?? [])])],
+    publications: [...new Set([...base.publications, ...(input.parsed.publications ?? [])])],
     domainContext: base.domainContext,
     preferences: base.preferences,
     unverifiedClaims: base.unverifiedClaims,
