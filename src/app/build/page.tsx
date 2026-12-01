@@ -56,6 +56,13 @@ function emptyEducation(): EducationDraft {
   return { key: nextKey("edu"), credential: "", institution: "", year: "" };
 }
 
+/**
+ * The guided sections, in the order a resume is normally written: who you are, what you have
+ * done, what you can do, then a summary. Splitting this way keeps each step short enough that
+ * it is not intimidating, which is the whole point of a guided flow.
+ */
+const GUIDED_STEPS = ["About you", "Work history", "Skills and education", "Summary and save"];
+
 function splitLines(value: string): string[] {
   return value
     .split(/\r?\n/)
@@ -63,8 +70,7 @@ function splitLines(value: string): string[] {
     .filter(Boolean);
 }
 
-export default function BuildPage() {
-  const router = useRouter();
+export default function BuildPage() {  const router = useRouter();
   const [loaded, setLoaded] = useState(false);
   const [hadResume, setHadResume] = useState(false);
 
@@ -84,6 +90,17 @@ export default function BuildPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [issues, setIssues] = useState<FieldIssue[]>([]);
+
+  /**
+   * Guided mode walks the same form one section at a time. It reads `?mode=guided` rather than
+   * being a separate page, so the values already typed here are shared and there is only one
+   * place that builds a profile.
+   */
+  const [guided, setGuided] = useState(false);
+  const [guidedStep, setGuidedStep] = useState(0);
+  useEffect(() => {
+    setGuided(new URLSearchParams(window.location.search).get("mode") === "guided");
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -226,15 +243,50 @@ export default function BuildPage() {
   return (
     <>
       <PageHeader
-        step="Build from scratch"
-        title="Create your resume without an old one"
-        description="No file to upload? Type the essentials here and you get the same master profile, critique, and tailored output. Everything you enter is treated as your own statement, so it is cited the same way an imported resume would be."
+        step={guided ? "Guided start" : "Build from scratch"}
+        title={guided ? "Let's build your resume step by step" : "Create your resume without an old one"}
+        description={
+          guided
+            ? "Four short steps. We ask only what a resume needs, one section at a time, and you can go back and change anything before saving."
+            : "No file to upload? Type the essentials here and you get the same master profile, critique, and tailored output. Everything you enter is treated as your own statement, so it is cited the same way an imported resume would be."
+        }
         actions={
-          <Link href="/import" className="button secondary">
-            Import a file instead
-          </Link>
+          guided ? (
+            <Link href="/build" className="button secondary">
+              Show the whole form instead
+            </Link>
+          ) : (
+            <Link href="/import" className="button secondary">
+              Import a file instead
+            </Link>
+          )
         }
       />
+
+      {guided && (
+        <nav className="steps guided-steps mb-16" aria-label="Guided progress">
+          {GUIDED_STEPS.map((title, index) => {
+            const state = index === guidedStep ? "is-now" : index < guidedStep ? "is-done" : "";
+            return (
+              <button
+                key={title}
+                type="button"
+                className={`step ${state}`}
+                onClick={() => setGuidedStep(index)}
+                aria-current={index === guidedStep ? "step" : undefined}
+                style={{ background: "none", border: 0, cursor: "pointer", textAlign: "left", padding: 0 }}
+              >
+                <span className="step-num" aria-hidden="true">
+                  {index < guidedStep ? "\u2713" : index + 1}
+                </span>
+                <span>
+                  <span className="step-title">{title}</span>
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       {!loaded && <div className="skeleton" style={{ height: 120 }} />}
 
@@ -254,7 +306,7 @@ export default function BuildPage() {
               </div>
             )}
 
-            <section className="card">
+            {(!guided || guidedStep === 0) && (<section className="card" data-guided="0">
               <div className="card-head">
                 <span className="card-title">About you</span>
                 <span className="hint">Required fields are marked</span>
@@ -340,9 +392,9 @@ export default function BuildPage() {
                   </div>
                 </div>
               </div>
-            </section>
+            </section>)}
 
-            <section className="card">
+            {(!guided || guidedStep === 1) && (<section className="card" data-guided="1">
               <div className="card-head">
                 <span className="card-title">Work history</span>
                 <span className="hint">
@@ -478,9 +530,9 @@ export default function BuildPage() {
                   Add another role
                 </button>
               </div>
-            </section>
+            </section>)}
 
-            <section className="card">
+            {(!guided || guidedStep === 2) && (<section className="card" data-guided="2">
               <div className="card-head">
                 <span className="card-title">Skills and education</span>
               </div>
@@ -592,7 +644,7 @@ export default function BuildPage() {
                   </p>
                 </div>
               </div>
-            </section>
+            </section>)}
 
             {error && (
               <div className="alert bad" role="alert">
@@ -616,10 +668,29 @@ export default function BuildPage() {
               <Link href="/import" className="button ghost">
                 Cancel
               </Link>
-              <button className="button primary large" onClick={submit} disabled={busy || !canSubmit}>
-                {busy ? <span className="spin" /> : <IconArrowRight size={15} />}
-                {busy ? "Building your profile" : "Create my profile"}
-              </button>
+              {guided && guidedStep > 0 && (
+                <button className="button ghost" onClick={() => setGuidedStep((s) => Math.max(0, s - 1))}>
+                  Back
+                </button>
+              )}
+              {guided && guidedStep < GUIDED_STEPS.length - 1 ? (
+                <button
+                  className="button primary large"
+                  onClick={() => setGuidedStep((s) => Math.min(GUIDED_STEPS.length - 1, s + 1))}
+                  // The first step needs a name: nothing else can be saved without one, so
+                  // advancing without it would only postpone the problem to the last step.
+                  disabled={guidedStep === 0 && !canSubmit}
+                  title={guidedStep === 0 && !canSubmit ? "Enter your name to continue" : undefined}
+                >
+                  Next: {GUIDED_STEPS[guidedStep + 1]}
+                  <IconArrowRight size={15} />
+                </button>
+              ) : (
+                <button className="button primary large" onClick={submit} disabled={busy || !canSubmit}>
+                  {busy ? <span className="spin" /> : <IconArrowRight size={15} />}
+                  {busy ? "Building your profile" : "Create my profile"}
+                </button>
+              )}
             </div>
           </div>
 

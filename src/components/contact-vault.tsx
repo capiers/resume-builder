@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "@/components/client";
+import { Tip } from "@/components/tip";
 import { IconAlert, IconCheckCircle, IconLock, IconShield } from "@/components/icons";
 
 interface ContactInfo {
@@ -298,13 +299,17 @@ export function ContactVault() {
                 {formattedAddress ? `Address on the resume: ${formattedAddress}` : "No postal address set."}
               </p>
               <div className="row" style={{ gap: 8 }}>
-                <button className="button ghost small" onClick={clear} disabled={saving || literals === 0}>
-                  Clear
-                </button>
-                <button className="button primary" onClick={save} disabled={saving}>
-                  {saving ? <span className="spin" /> : <IconShield size={15} />}
-                  {saving ? "Saving" : "Save contact details"}
-                </button>
+                <Tip label="Removes every stored detail. Pattern matching still strips emails and phone numbers, but your name and address will no longer be caught.">
+                  <button className="button ghost small" onClick={clear} disabled={saving || literals === 0}>
+                    Clear
+                  </button>
+                </Tip>
+                <Tip label="Saves these details to a file on this machine only. They are used for the resume header and stripped before anything is sent to a model.">
+                  <button className="button primary" onClick={save} disabled={saving}>
+                    {saving ? <span className="spin" /> : <IconShield size={15} />}
+                    {saving ? "Saving" : "Save contact details"}
+                  </button>
+                </Tip>
               </div>
             </div>
           </>

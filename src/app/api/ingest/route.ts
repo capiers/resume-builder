@@ -51,7 +51,7 @@ export async function POST(request: Request): Promise<Response> {
       () => buildProfile({ parsed, existing: previous.profile }),
     );
 
-    const state = { ...previous, profile, critique: undefined, resume: undefined, provenanceMap: undefined };
+    const state = { ...previous, profile, critique: undefined, resume: undefined, provenanceMap: undefined, activeResumeId: undefined };
     state.runs = [...previous.runs.slice(-19), recorder.toRun()];
     await saveWorkspace(workspaceId, state);
 

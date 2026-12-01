@@ -30,6 +30,8 @@ export async function POST(request: Request): Promise<Response> {
       critique: undefined,
       resume: undefined,
       provenanceMap: undefined,
+      // Without this the profile would still point at a resume no longer on screen.
+      activeResumeId: undefined,
       dropped: undefined,
     };
     state.runs = [...previous.runs.slice(-19), recorder.toRun()];

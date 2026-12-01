@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/components/client";
+import { useProfile } from "@/components/profile-context";
 import { IconLock, IconShield } from "@/components/icons";
 import type { CandidateProfile } from "@/lib/schemas/profile";
 import type { JobPostingSpec } from "@/lib/schemas/job";
@@ -26,6 +27,8 @@ const STEPS = [
 export function Sidebar() {
   const pathname = usePathname();
   const [state, setState] = useState<WorkspaceSnapshot>({});
+  const [profiles, setProfiles] = useState<Array<{ id: string; name: string; color: string; resumeCount: number }>>([]);
+  const { profileId, setProfile } = useProfile();
 
   const load = useCallback(async () => {
     try {
@@ -34,11 +37,31 @@ export function Sidebar() {
     } catch {
       // The sidebar is decorative when the workspace cannot be read; pages report the error.
     }
-  }, []);
+    try {
+      const list = await api<{
+        ok: boolean;
+        profiles: Array<{ id: string; name: string; color: string; resumeCount: number }>;
+      }>("/api/profiles");
+      const rows = list.profiles ?? [];
+      setProfiles(rows);
+
+      // If the remembered profile no longer exists — deleted here or in another window — adopt
+      // the first available one. Otherwise the sidebar keeps announcing a profile that is gone
+      // and nothing is active.
+      if (rows.length > 0 && !rows.some((p) => p.id === profileId)) {
+        setProfile(rows[0]!.id);
+      }
+    } catch {
+      // A profile list is optional chrome; the workspace itself still loads.
+    }
+  }, [profileId, setProfile]);
 
   useEffect(() => {
     void load();
-  }, [load, pathname]);
+  }, [load, pathname, profileId]);
+
+  const active = profiles.find((p) => p.id === profileId);
+  const activeName = active?.name ?? "Default profile";
 
   return (
     <aside className="sidebar">
@@ -63,6 +86,19 @@ export function Sidebar() {
       </Link>
 
       <nav className="nav" aria-label="Workspace steps">
+        <div className="nav-group-label">Your profile</div>
+        {/* The switcher sits at the top of the navigation because which profile you are in
+            changes everything below it. */}
+        <div style={{ padding: "0 4px 8px" }}>
+          <Link href="/profiles" className="profile-switch" aria-label={`Current profile: ${activeName}. Manage profiles`}>
+            <span className={`profile-dot ${active?.color ?? "indigo"}`} aria-hidden="true" />
+            <span className="profile-switch-name">{activeName}</span>
+            <span className="profile-meta" aria-hidden="true">
+              {profiles.length > 1 ? `${profiles.length}` : ""}
+            </span>
+          </Link>
+        </div>
+
         <div className="nav-group-label">Your workspace</div>
         {STEPS.map((step, index) => {
           // "Import or build" covers two routes, so /build highlights the same step.
@@ -83,6 +119,23 @@ export function Sidebar() {
             </Link>
           );
         })}
+      </nav>
+
+      {/* Resumes, help and guided start are not steps in the flow, so they sit apart from it. */}
+      <nav className="nav" aria-label="Resumes and help">
+        <div className="nav-group-label">Resumes</div>
+        <Link href="/profiles" className={pathname === "/profiles" ? "active" : undefined}>
+          <span className="nav-step" aria-hidden="true">▤</span>
+          Profiles &amp; resumes
+        </Link>
+        <Link href="/start" className={pathname === "/start" ? "active" : undefined}>
+          <span className="nav-step" aria-hidden="true">▶</span>
+          Start a new resume
+        </Link>
+        <Link href="/help" className={pathname === "/help" ? "active" : undefined}>
+          <span className="nav-step" aria-hidden="true">?</span>
+          Help
+        </Link>
       </nav>
 
 
