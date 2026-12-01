@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { fetchJobUrl } from "@/lib/workers/job-fetcher";
 import { analyzeJobWithModel } from "@/lib/workers/ai-job-analyzer";
 import { buildCoverage } from "@/lib/workers/coverage";
-import { loadWorkspace, saveWorkspace } from "@/lib/store/workspace";
+import { loadWorkspace, saveWorkspace, requireWorkspaceId, NO_PROFILE } from "@/lib/store/workspace";
 import { PipelineRecorder } from "@/lib/pipeline/state";
 import { aiErrorResponse } from "@/lib/api/ai-errors";
 import { modelFor } from "@/lib/ai/models";
@@ -11,7 +11,8 @@ export const runtime = "nodejs";
 export const maxDuration = 120;
 
 export async function POST(request: Request): Promise<Response> {
-  const workspaceId = request.headers.get("x-workspace-id") ?? "default";
+  const workspaceId = requireWorkspaceId(request);
+  if (!workspaceId) return NextResponse.json(NO_PROFILE, { status: 400 });
   try {
     const body = (await request.json()) as { url?: string; text?: string };
     const state = await loadWorkspace(workspaceId);

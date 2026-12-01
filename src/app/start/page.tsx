@@ -37,6 +37,13 @@ export default function StartPage() {
   const [chosen, setChosen] = useState<Path | null>(null);
 
   const load = useCallback(async () => {
+    // With no profile chosen there is no workspace to read. That is a normal first-run state,
+    // not an error, so it resolves to an empty snapshot quietly.
+    if (!profileId) {
+      setState({});
+      setLoaded(true);
+      return;
+    }
     try {
       const data = await api<{ ok: boolean; state: Snapshot }>("/api/workspace");
       setState(data.state ?? {});
@@ -45,7 +52,7 @@ export default function StartPage() {
     } finally {
       setLoaded(true);
     }
-  }, []);
+  }, [profileId]);
 
   useEffect(() => {
     void load();
@@ -193,6 +200,13 @@ export default function StartPage() {
         <div className="alert info mt-16">
           <IconInfo size={13} /> Nothing has been imported yet, so all three paths start from zero. Whichever you pick,
           your work is saved on this machine as you go.
+        </div>
+      )}
+
+      {loaded && !profileId && (
+        <div className="alert warn mt-16">
+          <IconInfo size={13} /> You have no profile yet. Any of the three paths above will create one for you as you
+          go, or you can <a href="/profiles">create a named profile</a> first.
         </div>
       )}
 

@@ -14,6 +14,7 @@ import {
   upsertProfile,
   removeProfileFromIndex,
 } from "@/lib/store/profiles";
+import { requireWorkspaceId } from "@/lib/store/workspace";
 import type { WorkspaceState } from "@/lib/pipeline/state";
 import type { TailoredResume } from "@/lib/schemas/tailored";
 
@@ -85,6 +86,39 @@ describe("the profile index", () => {
   it("survives a corrupt index rather than throwing", async () => {
     await fs.writeFile(path.join(dir, "profiles.json"), "{ not json", "utf8");
     // A corrupt list must not break the picker; it reads as empty.
+    expect(await listProfiles()).toEqual([]);
+  });
+});
+
+describe("there is no default profile", () => {
+  it("refuses a request that names no profile", () => {
+    const request = new Request("http://localhost/api/workspace");
+    expect(requireWorkspaceId(request)).toBeNull();
+  });
+
+  it("accepts a named profile", () => {
+    const request = new Request("http://localhost/api/workspace", {
+      headers: { "x-workspace-id": "profile-abc123" },
+    });
+    expect(requireWorkspaceId(request)).toBe("profile-abc123");
+  });
+
+  it("rejects an id that could not be a filename, rather than sanitising it", () => {
+    // Silently rewriting "../x" into "x" would act on a different profile than the caller
+    // asked for, so a malformed id is refused outright.
+    for (const bad of ["../evil", "a/b", "a b", "a.json", "  "]) {
+      const request = new Request("http://localhost/api/workspace", {
+        headers: { "x-workspace-id": bad },
+      });
+      expect(requireWorkspaceId(request), `"${bad}" should be refused`).toBeNull();
+    }
+  });
+
+  it("starts with no profiles at all, and nothing is created implicitly", async () => {
+    // Listing must not invent one. The legacy adoption only fires when a real legacy file
+    // exists, which this fresh data directory does not have.
+    expect(await listProfiles()).toEqual([]);
+    expect(await adoptLegacyWorkspace()).toBeNull();
     expect(await listProfiles()).toEqual([]);
   });
 });

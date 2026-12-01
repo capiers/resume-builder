@@ -141,14 +141,15 @@ export default function ProfilesPage() {
     try {
       const query =
         confirming.kind === "resume"
-          ? `?profileId=${encodeURIComponent(profileId)}&resumeId=${encodeURIComponent(confirming.id)}`
+          ? `?profileId=${encodeURIComponent(profileId ?? "")}&resumeId=${encodeURIComponent(confirming.id)}`
           : `?profileId=${encodeURIComponent(confirming.id)}`;
       const data = await api<{ ok: boolean; deleted: string }>(`/api/profiles${query}`, { method: "DELETE" });
 
       if (data.deleted === "profile" && confirming.id === profileId) {
-        // The deleted profile was the active one: fall back to whatever remains.
+        // The deleted profile was the active one. Move to whatever remains, or to no profile at
+        // all — there is no default to fall back to, and the app says so plainly.
         const remaining = profiles.filter((p) => p.id !== confirming.id);
-        setProfile(remaining[0]?.id ?? "default");
+        setProfile(remaining[0]?.id ?? null);
       }
       setNotice(`Deleted “${confirming.label}”. This cannot be undone.`);
       setConfirming(null);
@@ -248,8 +249,13 @@ export default function ProfilesPage() {
 
       {profiles.length === 0 ? (
         <div className="alert info">
-          <IconInfo size={13} /> No named profiles yet. You are working in the default profile — create one above to
-          give it a name, or carry on and it will appear here once you import a resume.
+          <IconInfo size={13} /> No profiles yet. Create one above to get started — a profile holds one person&rsquo;s
+          career history, and every resume you build belongs to it. Nothing is created for you automatically.
+        </div>
+      ) : !profileId ? (
+        <div className="alert warn">
+          <IconInfo size={13} /> No profile is selected. Choose one with <strong>Switch to this</strong>, or create a
+          new one above.
         </div>
       ) : (
         <div className="profile-grid">

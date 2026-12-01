@@ -5,7 +5,7 @@ import { ResumeStyleSchema } from "@/lib/schemas/tailored";
 import { tailorResumeWithModel } from "@/lib/workers/ai-tailor";
 import { layoutLint, renderMarkdown } from "@/lib/workers/renderer";
 import { verifyArtifact } from "@/lib/workers/artifact-check";
-import { loadWorkspace, saveWorkspace } from "@/lib/store/workspace";
+import { loadWorkspace, saveWorkspace, requireWorkspaceId, NO_PROFILE } from "@/lib/store/workspace";
 import { saveResume, type SavedFile } from "@/lib/store/saves";
 import { addResume } from "@/lib/store/profiles";
 import { PipelineRecorder } from "@/lib/pipeline/state";
@@ -24,7 +24,8 @@ const OptionsSchema = z.object({
 });
 
 export async function POST(request: Request): Promise<Response> {
-  const workspaceId = request.headers.get("x-workspace-id") ?? "default";
+  const workspaceId = requireWorkspaceId(request);
+  if (!workspaceId) return NextResponse.json(NO_PROFILE, { status: 400 });
   const state = await loadWorkspace(workspaceId);
   if (!state.profile) {
     return NextResponse.json({ ok: false, error: "No profile yet. Import a resume first." }, { status: 404 });

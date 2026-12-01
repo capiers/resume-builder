@@ -3,15 +3,14 @@
 import { currentProfileId } from "./profile-context";
 
 /**
- * The workspace header is resolved per request, not at module load: the active profile can
- * change while the app is open, and a frozen constant would keep talking to the old one.
+ * The workspace header for a request. There is no default profile, so when none is chosen the
+ * header is omitted and the server refuses the request with a message rather than writing into
+ * a shared workspace.
  */
 export function workspaceHeader(): Record<string, string> {
-  return { "x-workspace-id": currentProfileId() };
+  const id = currentProfileId();
+  return id ? { "x-workspace-id": id } : {};
 }
-
-/** Kept for callers that import it directly; prefer `workspaceHeader()`. */
-export const WORKSPACE_HEADER = { "x-workspace-id": "default" } as const;
 
 /** A field-level validation problem returned by an API route. */
 export interface FieldIssue {

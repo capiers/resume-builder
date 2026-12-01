@@ -9,28 +9,33 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
  * Setting that header from one place is therefore all it takes to make the whole app
  * multi-profile — no page had to learn about profiles.
  *
+ * There is deliberately no default profile: `profileId` is null until a profile is chosen, and
+ * becomes null again if the chosen one is deleted. Requests made in that state are refused by
+ * the server with a clear message rather than quietly landing in a shared workspace, so the app
+ * can never write into a profile the user did not pick.
+ *
  * The choice is kept in localStorage so a reload returns to the same person, and it is
- * announced through an event so components that fetch on their own (the sidebar) refresh
- * when it changes.
+ * announced through an event so components that fetch on their own (the sidebar) refresh when
+ * it changes.
  */
 
 const STORAGE_KEY = "resume-builder.activeProfile";
-const FALLBACK = "default";
 export const PROFILE_CHANGED_EVENT = "resume-builder:profile-changed";
 
-/** Read the active profile id outside React (used by the api helper). */
-export function currentProfileId(): string {
-  if (typeof window === "undefined") return FALLBACK;
+/** Read the active profile id outside React (used by the api helper). Null when none is chosen. */
+export function currentProfileId(): string | null {
+  if (typeof window === "undefined") return null;
   try {
-    return window.localStorage.getItem(STORAGE_KEY) || FALLBACK;
+    return window.localStorage.getItem(STORAGE_KEY) || null;
   } catch {
-    return FALLBACK;
+    return null;
   }
 }
 
-export function setCurrentProfileId(id: string): void {
+export function setCurrentProfileId(id: string | null): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, id);
+    if (id) window.localStorage.setItem(STORAGE_KEY, id);
+    else window.localStorage.removeItem(STORAGE_KEY);
   } catch {
     // A browser with storage disabled still works, it just forgets on reload.
   }
@@ -38,19 +43,28 @@ export function setCurrentProfileId(id: string): void {
 }
 
 interface ProfileContextValue {
-  profileId: string;
-  setProfile: (id: string) => void;
+  /** The profile being worked in, or null when none has been chosen yet. */
+  profileId: string | null;
+  setProfile: (id: string | null) => void;
+  /** True once the stored choice has been read, so pages can avoid a flash of "no profile". */
+  ready: boolean;
 }
 
-const ProfileContext = createContext<ProfileContextValue>({ profileId: FALLBACK, setProfile: () => {} });
+const ProfileContext = createContext<ProfileContextValue>({
+  profileId: null,
+  setProfile: () => {},
+  ready: false,
+});
 
 export function ProfileProvider({ children }: { children: ReactNode }) {
-  const [profileId, setProfileId] = useState(FALLBACK);
+  const [profileId, setProfileId] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
 
-  // Read the stored choice after mount: the server render cannot see localStorage, so doing
-  // it during render would produce a hydration mismatch.
+  // Read the stored choice after mount: the server render cannot see localStorage, so doing it
+  // during render would produce a hydration mismatch.
   useEffect(() => {
     setProfileId(currentProfileId());
+    setReady(true);
     const onChange = () => setProfileId(currentProfileId());
     window.addEventListener(PROFILE_CHANGED_EVENT, onChange);
     window.addEventListener("storage", onChange);
@@ -60,12 +74,12 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const setProfile = useCallback((id: string) => {
+  const setProfile = useCallback((id: string | null) => {
     setCurrentProfileId(id);
     setProfileId(id);
   }, []);
 
-  const value = useMemo(() => ({ profileId, setProfile }), [profileId, setProfile]);
+  const value = useMemo(() => ({ profileId, setProfile, ready }), [profileId, setProfile, ready]);
   return <ProfileContext.Provider value={value}>{children}</ProfileContext.Provider>;
 }
 

@@ -36,7 +36,25 @@ import {
  *  - No individual pipeline stage tools (parse / build / verify): they always run together.
  */
 
-const WORKSPACE = "default";
+/**
+ * Which profile the agent works in.
+ *
+ * There is no default profile, so the agent must be told: `RESUME_BUILDER_PROFILE` names the
+ * profile id (the same id the app stores). Without it, read tools that need a profile return a
+ * clear error rather than acting on a workspace that does not exist.
+ */
+const WORKSPACE = process.env.RESUME_BUILDER_PROFILE?.trim() ?? "";
+
+/** Refuse early and explain, instead of reading a workspace that cannot exist. */
+function requireWorkspace(): string {
+  if (!WORKSPACE) {
+    throw new ToolError(
+      "No profile is selected for this server.",
+      "Start the MCP server with RESUME_BUILDER_PROFILE set to a profile id, or create a profile in the app first and copy its id from Profiles & resumes.",
+    );
+  }
+  return WORKSPACE;
+}
 
 /** One place to turn a thrown error into an actionable tool error. */
 function describe(error: unknown): { content: Array<{ type: "text"; text: string }>; isError: true } {
@@ -79,7 +97,7 @@ export function createServer(): McpServer {
     },
     async () => {
       try {
-        return ok(await readWorkspace(WORKSPACE));
+        return ok(await readWorkspace(requireWorkspace()));
       } catch (error) {
         return describe(error);
       }
@@ -111,7 +129,7 @@ export function createServer(): McpServer {
     },
     async (args) => {
       try {
-        return ok(await importResume({ workspaceId: WORKSPACE, path: args.path, text: args.text }));
+        return ok(await importResume({ workspaceId: requireWorkspace(), path: args.path, text: args.text }));
       } catch (error) {
         return describe(error);
       }
@@ -150,7 +168,7 @@ export function createServer(): McpServer {
       try {
         return ok(
           await createProfile({
-            workspaceId: WORKSPACE,
+            workspaceId: requireWorkspace(),
             manual: {
               name: args.name,
               headline: args.headline ?? "",
@@ -196,7 +214,7 @@ export function createServer(): McpServer {
       try {
         return ok(
           await answerQuestion({
-            workspaceId: WORKSPACE,
+            workspaceId: requireWorkspace(),
             questionId: args.questionId,
             answer: args.answer,
           }),
@@ -223,7 +241,7 @@ export function createServer(): McpServer {
     },
     async (args) => {
       try {
-        return ok(await analyzeJob({ workspaceId: WORKSPACE, url: args.url, text: args.text }));
+        return ok(await analyzeJob({ workspaceId: requireWorkspace(), url: args.url, text: args.text }));
       } catch (error) {
         return describe(error);
       }
@@ -249,7 +267,7 @@ export function createServer(): McpServer {
       try {
         return ok(
           await tailorCurrent({
-            workspaceId: WORKSPACE,
+            workspaceId: requireWorkspace(),
             targetLength: args.targetLength,
             style: args.style,
             includeMarkdown: args.includeMarkdown,
@@ -279,7 +297,7 @@ export function createServer(): McpServer {
     },
     async (args) => {
       try {
-        return ok(await critiqueCurrent({ workspaceId: WORKSPACE, againstJob: args.againstJob }));
+        return ok(await critiqueCurrent({ workspaceId: requireWorkspace(), againstJob: args.againstJob }));
       } catch (error) {
         return describe(error);
       }
@@ -319,7 +337,7 @@ export function createServer(): McpServer {
       try {
         return ok(
           await editCurrent({
-            workspaceId: WORKSPACE,
+            workspaceId: requireWorkspace(),
             summary: args.summary,
             headline: args.headline,
             roles: args.roles,
@@ -355,7 +373,7 @@ export function createServer(): McpServer {
       try {
         return ok(
           await saveCurrent({
-            workspaceId: WORKSPACE,
+            workspaceId: requireWorkspace(),
             directory: args.directory,
             formats: args.formats,
             filenameTemplate: args.filenameTemplate,
@@ -378,7 +396,7 @@ export function createServer(): McpServer {
       mimeType: "text/markdown",
     },
     async (uri) => {
-      const doc = await readResumeDocument(WORKSPACE);
+      const doc = await readResumeDocument(requireWorkspace());
       if (!doc) {
         return {
           contents: [
@@ -403,7 +421,7 @@ export function createServer(): McpServer {
       mimeType: "application/json",
     },
     async (uri) => {
-      const outline = await readResumeOutline(WORKSPACE);
+      const outline = await readResumeOutline(requireWorkspace());
       return {
         contents: [
           {
@@ -430,7 +448,7 @@ export function createServer(): McpServer {
       mimeType: "application/json",
     },
     async (uri) => {
-      const doc = await readProfileDocument(WORKSPACE);
+      const doc = await readProfileDocument(requireWorkspace());
       return {
         contents: [
           {
@@ -455,7 +473,7 @@ export function createServer(): McpServer {
       mimeType: "application/json",
     },
     async (uri) => {
-      const doc = await readJobDocument(WORKSPACE);
+      const doc = await readJobDocument(requireWorkspace());
       return {
         contents: [
           {
@@ -481,7 +499,7 @@ export function createServer(): McpServer {
       mimeType: "application/json",
     },
     async (uri) => {
-      const { questions } = await readQuestions(WORKSPACE);
+      const { questions } = await readQuestions(requireWorkspace());
       return {
         contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(questions, null, 2) }],
       };

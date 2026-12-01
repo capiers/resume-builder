@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { render, type RenderFormat } from "@/lib/workers/renderer";
-import { loadWorkspace } from "@/lib/store/workspace";
+import { loadWorkspace, requireWorkspaceId, NO_PROFILE } from "@/lib/store/workspace";
 
 export const runtime = "nodejs";
 
 const FORMATS = new Set<RenderFormat>(["md", "txt", "docx", "pdf"]);
 
 export async function GET(request: Request): Promise<Response> {
-  const workspaceId = request.headers.get("x-workspace-id") ?? "default";
+  const workspaceId = requireWorkspaceId(request);
+  if (!workspaceId) return NextResponse.json(NO_PROFILE, { status: 400 });
   const url = new URL(request.url);
   const format = (url.searchParams.get("format") ?? "md") as RenderFormat;
   if (!FORMATS.has(format)) {

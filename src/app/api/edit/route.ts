@@ -3,7 +3,7 @@ import { ZodError } from "zod";
 import { ResumeEditSchema, applyResumeEdits } from "@/lib/workers/resume-editor";
 import { verifyArtifact } from "@/lib/workers/artifact-check";
 import { layoutLint, renderMarkdown } from "@/lib/workers/renderer";
-import { loadWorkspace, saveWorkspace } from "@/lib/store/workspace";
+import { loadWorkspace, saveWorkspace, requireWorkspaceId, NO_PROFILE } from "@/lib/store/workspace";
 import { PipelineRecorder } from "@/lib/pipeline/state";
 
 export const runtime = "nodejs";
@@ -15,7 +15,8 @@ export const runtime = "nodejs";
  * user's own statement, so grounding passes honestly rather than being bypassed.
  */
 export async function POST(request: Request): Promise<Response> {
-  const workspaceId = request.headers.get("x-workspace-id") ?? "default";
+  const workspaceId = requireWorkspaceId(request);
+  if (!workspaceId) return NextResponse.json(NO_PROFILE, { status: 400 });
   const state = await loadWorkspace(workspaceId);
   if (!state.resume) {
     return NextResponse.json({ ok: false, error: "No tailored resume to edit yet." }, { status: 404 });
