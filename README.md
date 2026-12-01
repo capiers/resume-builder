@@ -340,6 +340,11 @@ Add it to a client's config:
 
 ## Screens
 
+`/start` is the entry point and the only screen that belongs to no profile. It offers a resume
+upload, shows what the parser found without saving anything, and creates a profile for the person
+the resume names. Existing profiles are listed below it and are entered only by an explicit click:
+there is no default profile, and no profile is ever selected on a visitor's behalf.
+
 The four screens form a single guided flow, and every page states which step it is and what to do
 next. The sidebar marks completed steps with a check.
 
@@ -350,6 +355,23 @@ next. The sidebar marks completed steps with a check.
 3. **Critique** (`/critique`) - rubric scores, prioritized findings, and grounded rewrites.
 4. **Target job** (`/tailor`) - fetch or paste a posting, inspect requirement coverage, generate a
    variant, audit provenance line by line, review open gaps.
+
+### Profiles and who owns a resume
+
+A profile is a person, and a profile *is* a workspace: `workspaceId === profileId`, sent as the
+`x-workspace-id` header. A request without one is refused rather than defaulting to shared data.
+
+`/api/ingest` protects the boundary in three ways:
+
+- **No header, no write.** The parse is returned as a preview so a caller can create a profile from
+  it first.
+- **`x-import-mode: preview`** parses without writing, even when a profile header is present. The
+  start page uses this so dropping a resume there can never land in whoever happens to be selected.
+- **`x-import-intent`** answers the person question. When the resume names someone other than the
+  open profile, nothing is written and the response carries `needsIdentityChoice`; the client then
+  sends `new` (save under the resume's person) or `existing` (confirm it is the same person).
+  Imported documents are the authority on identity, so a re-import replaces the previous person's
+  contact details rather than merging them.
 
 ### Starting without a resume
 

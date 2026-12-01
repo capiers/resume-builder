@@ -107,6 +107,18 @@ export async function POST(request: Request): Promise<Response> {
       return NextResponse.json({ ok: true, needsProfile: true, preview, run: recorder.toRun() });
     }
 
+    /**
+     * Read-only.
+     *
+     * The start page reads a resume without writing anything, even when a profile happens to be
+     * open. Importing is a deliberate act: a person choosing to use this file. A parse that
+     * could write would make whichever profile was last used absorb a stranger's resume, which
+     * is the one case the app must never get wrong.
+     */
+    if (request.headers.get("x-import-mode") === "preview") {
+      return NextResponse.json({ ok: true, needsProfile: true, preview, run: recorder.toRun() });
+    }
+
     const previous = await loadWorkspace(workspaceId);
     const savedName = previous.profile?.identity.name?.trim() ?? "";
 

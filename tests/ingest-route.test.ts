@@ -172,3 +172,49 @@ it("names the profile after the resume when the profile had no name", async () =
   };
   expect(index.profiles.find((p) => p.id === "profile-blank")?.name).toBe("Jordan Ellis");
 });
+
+/**
+ * The start page reads a resume before any profile exists. Even with a profile open in the
+ * sidebar it must not write, or dropping a stranger's resume on the start screen would land
+ * in whichever person happened to be selected.
+ */
+it("previews without writing even when a profile header is present", async () => {
+  await seedProfile("profile-craig", "Craig Pierson");
+  const before = await fs.readFile(path.join(dir, "profile-craig.json"), "utf8");
+
+  const response = await ingest(
+    new Request("http://localhost/api/ingest", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-workspace-id": "profile-craig",
+        "x-import-mode": "preview",
+      },
+      body: JSON.stringify({ text: RESUME }),
+    }),
+  );
+  const body = (await response.json()) as {
+    needsProfile?: boolean;
+    profile?: unknown;
+    preview?: { identity: { name: string }; counts: { roles: number } };
+  };
+
+  expect(body.profile).toBeUndefined();
+  expect(body.preview?.identity.name).toBe("Jordan Ellis");
+  expect(body.preview?.counts.roles).toBe(1);
+  // Not even the person question: nothing was attempted, so there is nothing to resolve.
+  expect(await fs.readFile(path.join(dir, "profile-craig.json"), "utf8")).toBe(before);
+});
+
+it("preview suggests the name from the resume, so the profile is one click", async () => {
+  const response = await ingest(
+    new Request("http://localhost/api/ingest", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-import-mode": "preview" },
+      body: JSON.stringify({ text: RESUME }),
+    }),
+  );
+  const body = (await response.json()) as { preview: { suggestedName: string } };
+  expect(body.preview.suggestedName).toBe("Jordan Ellis");
+  expect(await fs.readdir(dir)).toEqual([]);
+});

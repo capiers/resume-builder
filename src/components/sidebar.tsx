@@ -33,7 +33,7 @@ export function Sidebar() {
 
   const load = useCallback(async () => {
     // Read the profile list first: without a chosen profile the workspace call is refused, and
-    // the list is what tells us which profile to choose.
+    // the list is what the switcher shows.
     try {
       const list = await api<{
         ok: boolean;
@@ -42,11 +42,18 @@ export function Sidebar() {
       const rows = list.profiles ?? [];
       setProfiles(rows);
 
-      // Pick a profile only if none is chosen or the chosen one is gone. Never invent one:
-      // with no profiles at all, `profileId` stays null and the app asks you to make one.
-      if (rows.length > 0 && !rows.some((p) => p.id === profileId)) {
-        setProfile(rows[0]!.id);
-      } else if (rows.length === 0 && profileId) {
+      /**
+       * Never choose a profile on the user's behalf.
+       *
+       * Picking the first row made whichever profile happened to exist — here, "Craig
+       * Pierson" — the implicit default for anyone who opened the app, and the start page
+       * then read that person's workspace before they had selected it. A profile is a
+       * person, so it is only ever entered by an explicit choice or by creating one.
+       *
+       * The one thing that must still happen is giving up a profile that has been deleted,
+       * which is why this only ever clears and never sets.
+       */
+      if (currentProfileId() && !rows.some((p) => p.id === currentProfileId())) {
         setProfile(null);
       }
     } catch {
@@ -65,7 +72,7 @@ export function Sidebar() {
     } catch {
       // The sidebar is decorative when the workspace cannot be read; pages report the error.
     }
-  }, [profileId, setProfile]);
+  }, [setProfile]);
 
   useEffect(() => {
     void load();
@@ -77,7 +84,7 @@ export function Sidebar() {
 
   return (
     <aside className="sidebar">
-      <Link href="/import" className="brand">
+      <Link href="/start" className="brand">
         <span className="brand-mark" aria-hidden="true">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path
