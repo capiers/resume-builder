@@ -79,12 +79,25 @@ function looksLikePersonName(line: string): boolean {
 const ACTION_VERB_START =
   /^(led|reduce[d]?|built|managed|developed|improved|drove|owned|delivered|created|designed|launched|migrated|implemented|worked|responsible|assisted|helped|supported|maintained|architected|shipped|scaled|established|coordinated|partnered|collaborated)\b/i;
 
+/**
+ * Words that commonly follow a comma as a specialisation ("Senior Engineer, Platform")
+ * rather than an employer. Splitting those would turn a real title into a fake org.
+ */
+const SPECIALISATION_WORDS =
+  /^(platform|infrastructure|infra|backend|frontend|full ?stack|mobile|data|security|cloud|devops|sre|growth|product|design|systems|core|payments|merchant|customer|support|engineering|science|analytics|research|operations|reliability|applications?|services?|network|storage|api|ui|ux|ios|android|web|machine learning|ml|ai)$/i;
+
+/** A role noun anywhere in a line marks it as a title, even if it opens with a verb. */
+const ROLE_NOUN =
+  /\b(engineer|developer|manager|designer|analyst|consultant|scientist|architect|director|lead|head|intern|fellow|researcher|specialist|administrator|coordinator|officer|president|founder|partner|strategist|technician|associate|programmer|writer|editor|producer|advisor|lecturer|professor)\b/i;
+
 /** Contact lines, sentences and prose are never a role title or employer. */
 function isHeaderCandidate(line: string): boolean {
   if (EMAIL_RE.test(line) || URL_RE.test(line) || PHONE_RE.test(line)) return false;
   if (line.length > 90) return false;
-  if (ACTION_VERB_START.test(line.trim())) return false;
-  if (/[.!?]$/.test(line) && line.split(/\s+/).length > 3) return false;
+  const trimmed = line.trim();
+  // "Managed Services Engineer, Acme" is a title, so a role noun outranks the verb test.
+  if (ACTION_VERB_START.test(trimmed) && !ROLE_NOUN.test(trimmed)) return false;
+  if (/[.!?]$/.test(trimmed) && trimmed.split(/\s+/).length > 3) return false;
   return true;
 }
 
@@ -94,9 +107,16 @@ function splitTitleOrg(header: string): { title: string; organization: string } 
     return { title: parts[0] ?? header, organization: parts.slice(1).join(", ") };
   }
   // "Staff Engineer, Northwind" — a comma with no separator word is still a title/employer
-  // pair, but only when the second part is not a city ("Austin, TX") or a date.
+  // pair, but only when the second part is not a city ("Austin, TX"), a date, or the
+  // title's own specialisation ("Senior Engineer, Platform").
   const comma = /^(.*?),\s*(.+)$/.exec(header.trim());
-  if (comma?.[1] && comma[2] && !/\b[A-Z]{2}$/.test(comma[2].trim()) && !/\d/.test(comma[2])) {
+  if (
+    comma?.[1] &&
+    comma[2] &&
+    !/\b[A-Z]{2}$/.test(comma[2].trim()) &&
+    !/\d/.test(comma[2]) &&
+    !SPECIALISATION_WORDS.test(comma[2].trim())
+  ) {
     return { title: comma[1].trim(), organization: comma[2].trim() };
   }
   return { title: header, organization: "" };
@@ -249,7 +269,17 @@ export function parseResume(input: ParseInput): ParsedResume {
     return lines.filter((_, i) => sectionOf[i] === kind).map((l) => l.text);
   }
 
-  const summaryLines = sectionText("summary");
+  /**
+   * Values from a one-line field ("Summary: …", "Education: …"). The raw line is marked
+   * "inline" and excluded from section bodies, so each value must be read from here or it
+   * would be dropped entirely.
+   */
+  function inlineValue(kind: string): string[] {
+    const prefix = `${kind}\u0000`;
+    return inlineSections.filter((s) => s.startsWith(prefix)).map((s) => s.slice(prefix.length));
+  }
+
+  const summaryLines = sectionText("summary").concat(inlineValue("summary"));
   const summary = summaryLines.join(" ").trim();
 
   // ---- experience -------------------------------------------------------
@@ -407,9 +437,7 @@ export function parseResume(input: ParseInput): ParsedResume {
   }
 
   // ---- skills ------------------------------------------------------------
-  const skillLines = sectionText("skills").concat(
-    inlineSections.filter((s) => s.startsWith("skills\u0000")).map((s) => s.slice("skills\u0000".length)),
-  );
+  const skillLines = sectionText("skills").concat(inlineValue("skills"));
   const skillRaw = skillLines.join(", ");
   const skills = Array.from(
     new Set(
@@ -423,7 +451,7 @@ export function parseResume(input: ParseInput): ParsedResume {
   for (const line of skillLines) addProvenance(line, 0.9);
 
   // ---- education ---------------------------------------------------------
-  const eduLines = sectionText("education");
+  const eduLines = sectionText("education").concat(inlineValue("education"));
   const education: ParsedResume["education"] = [];
   for (let i = 0; i < eduLines.length; i += 1) {
     const line = eduLines[i]!;
@@ -442,9 +470,11 @@ export function parseResume(input: ParseInput): ParsedResume {
     }
   }
 
-  const certifications = sectionText("certifications").map((l) => stripBulletPrefix(l));
+  const certifications = sectionText("certifications")
+    .concat(inlineValue("certifications"))
+    .map((l) => stripBulletPrefix(l));
   for (const cert of certifications) addProvenance(cert, 0.9);
-  const projects = sectionText("projects").map((l) => {
+  const projects = sectionText("projects").concat(inlineValue("projects")).map((l) => {
     const text = stripBulletPrefix(l);
     const [name, ...rest] = text.split(/[:|-]/);
     return { name: (name ?? text).trim(), description: rest.join(" ").trim(), raw: text };

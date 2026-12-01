@@ -87,7 +87,8 @@ const SECTION_KEYWORDS: Array<{ kind: string; patterns: RegExp[] }> = [
   {
     kind: "experience",
     patterns: [
-      /^(professional\s+|work\s+|employment\s+|relevant\s+)?(experience|history)$/i,
+      /^(professional\s+|work\s+|employment\s+|relevant\s+)?(experience|history|background)$/i,
+      /^(professional|work|employment)\s+(background|record)$/i,
       /^(work\s+)?history$/i,
       /^career (summary|history|highlights)$/i,
       /^(current|previous)\s+(position|role)s?$/i,
@@ -159,9 +160,6 @@ export function detectSectionHeading(line: string): { kind: string; label: strin
   return null;
 }
 
-const MONTHS =
-  "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
-
 /** Month names in the languages people actually paste, mapped to their number. */
 const MONTH_NAMES: Array<[RegExp, number]> = [
   [/^(jan|januar|janvier|enero|januari)/i, 1],
@@ -197,7 +195,14 @@ const YEAR = "(?:19|20)\\d{2}";
  * The numeric forms matter for European resumes, where "03/2019 - heute" is the norm and
  * the old pattern found no roles at all.
  */
-const DATE_TOKEN = `(?:(?:${MONTHS})\\.?\\s*${YEAR}|${YEAR}-\\d{2}|\\d{1,2}/${YEAR}|${YEAR}/\\d{1,2}|${YEAR})`;
+/**
+ * Localised month names, so "März 2021" and "Septiembre 2019" keep their month instead of
+ * matching the bare-year branch and losing it.
+ */
+const MONTHS_I18N =
+  "jan(?:uary|uar|vier|uari)?|feb(?:ruary|ruar|ruari|rero|rier)?|m(?:ar(?:ch|z|s|zo|zo|ço|art)?|ärz|aerz|ai|är|ayo|aggio|ei)|apr(?:il|il|ile)?|may|mai|mayo|mei|jun(?:e|i|io|ho|y)?|jul(?:y|i|io|ho|let)?|aug(?:ust|ust|sto|ustus)?|ao(?:ut|ût)|sep(?:t|tember|tembre|tiembre|tembro)?|oct(?:ober|obre|ubre|obre)|okt(?:ober)?|nov(?:ember|embre|iembre|embro)?|dec(?:ember|embre|iembre|embro)?|d(?:ez|éc|ic)(?:ember|embre|iembre)?";
+
+const DATE_TOKEN = `(?:(?:${MONTHS_I18N})\\.?\\s*${YEAR}|${YEAR}-\\d{2}|\\d{1,2}/${YEAR}|${YEAR}/\\d{1,2}|${YEAR})`;
 const DATE_RANGE_RE = new RegExp(
   `(${DATE_TOKEN})\\s*(?:-|to|through|until|bis)\\s*(${PRESENT_WORDS}|${DATE_TOKEN})`,
   "i",

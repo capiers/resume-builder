@@ -190,8 +190,7 @@ Brand design, Design systems`);
     expect(journey.skills).toContain("Brand design");
   });
 
-  it("does not turn an academic CV's publications into the person's title", () => {
-    const parsed = parse(`Dr. Ada Lovelace
+  it("does not turn an academic CV's publications into the person's title", () => {    const parsed = parse(`Dr. Ada Lovelace
 ada@uni.edu
 
 RESEARCH
@@ -208,5 +207,76 @@ PhD Computer Science, Stanford, 2018`);
     expect(parsed.identity.name).toBe("Dr. Ada Lovelace");
     expect(parsed.roles[0]?.title).toBe("Postdoctoral Fellow");
     expect(parsed.roles[0]?.organization).toBe("MIT");
+  });
+
+  it("keeps every value from a one-line labelled field", () => {
+    const parsed = parse(`Jordan Ellis
+jordan@example.com
+
+Summary: Staff engineer with 9 years building payment systems.
+
+Experience
+Staff Engineer, Northwind
+Mar 2021 - Present
+- Led migration cutting p99 from 840ms to 210ms
+
+Education: BSc Computer Science, University of Washington, 2014
+
+Certifications: AWS Certified Solutions Architect`);
+
+    expect(parsed.summary).toContain("9 years building payment systems");
+    expect(parsed.education[0]?.credential).toContain("BSc Computer Science");
+    expect(parsed.certifications).toEqual(["AWS Certified Solutions Architect"]);
+    expect(parsed.roles[0]?.title).toBe("Staff Engineer");
+  });
+
+  it("does not split a specialisation off a job title", () => {
+    const parsed = parse(`Jordan Ellis
+EXPERIENCE
+Senior Engineer, Platform
+Mar 2021 - Present
+- Led migration cutting p99 from 840ms to 210ms`);
+
+    expect(parsed.roles[0]?.title).toBe("Senior Engineer, Platform");
+  });
+
+  it("accepts a title that opens with a management verb", () => {
+    const parsed = parse(`Jordan Ellis
+EXPERIENCE
+Managed Services Engineer, Acme
+Mar 2021 - Present
+- Led migration cutting p99 from 840ms to 210ms`);
+
+    expect(parsed.roles[0]?.title).toBe("Managed Services Engineer");
+    expect(parsed.roles[0]?.organization).toBe("Acme");
+  });
+
+  it("keeps the month for non-English month names", () => {
+    const german = parse(`Hans Müller
+BERUFSERFAHRUNG
+Senior Entwickler, Berlin GmbH
+März 2019 - heute
+- Led a team of 4 engineers`);
+    expect(german.roles[0]?.dates?.start).toBe("2019-03");
+    expect(german.roles[0]?.dates?.end).toBe("present");
+
+    const spanish = parse(`Ana Ruiz
+EXPERIENCIA
+Analista, Banco Uno
+Septiembre 2019 - Actualidad
+- Led a team of 4 engineers`);
+    expect(spanish.roles[0]?.dates?.start).toBe("2019-09");
+    expect(spanish.roles[0]?.dates?.end).toBe("present");
+  });
+
+  it("recognises 'Professional Background' as the experience section", () => {
+    const parsed = parse(`Jordan Ellis
+PROFESSIONAL BACKGROUND
+Staff Engineer, Northwind
+Mar 2021 - Present
+- Led migration cutting p99 from 840ms to 210ms`);
+
+    expect(parsed.roles[0]?.title).toBe("Staff Engineer");
+    expect(parsed.diagnostics).toHaveLength(0);
   });
 });
