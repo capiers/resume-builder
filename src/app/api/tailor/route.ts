@@ -6,6 +6,7 @@ import { tailorResumeWithModel } from "@/lib/workers/ai-tailor";
 import { layoutLint, renderMarkdown } from "@/lib/workers/renderer";
 import { verifyArtifact } from "@/lib/workers/artifact-check";
 import { loadWorkspace, saveWorkspace } from "@/lib/store/workspace";
+import { saveResume, type SavedFile } from "@/lib/store/saves";
 import { PipelineRecorder } from "@/lib/pipeline/state";
 import { aiErrorResponse } from "@/lib/api/ai-errors";
 import { modelFor } from "@/lib/ai/models";
@@ -104,6 +105,26 @@ export async function POST(request: Request): Promise<Response> {
     state.provenanceMap = result.provenanceMap;
     state.dropped = result.dropped;
     state.runs = [...state.runs.slice(-19), recorder.toRun()];
+
+    // Auto-save is opt-in. A failed auto-save must never fail the build the user asked for,
+    // so it is attempted after the resume exists and reported separately.
+    let autoSaved: SavedFile[] | undefined;
+    let autoSaveError: string | undefined;
+    if (state.savePreferences?.autoSaveOnBuild) {
+      try {
+        const saved = await saveResume({
+          resume: result.resume,
+          preferences: state.savePreferences,
+          company: state.job?.company ?? "",
+          automatic: true,
+        });
+        autoSaved = saved.files;
+        state.savedFiles = [...(state.savedFiles ?? []), ...saved.files].slice(-200);
+      } catch (error) {
+        autoSaveError = (error as Error).message;
+      }
+    }
+
     await saveWorkspace(workspaceId, state);
 
     return NextResponse.json({
@@ -116,6 +137,8 @@ export async function POST(request: Request): Promise<Response> {
       verification: check,
       markdown: renderMarkdown(result.resume),
       run: recorder.toRun(),
+      autoSaved,
+      autoSaveError,
     });
   } catch (error) {
     state.runs = [...state.runs.slice(-19), recorder.toRun()];

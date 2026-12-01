@@ -49,6 +49,8 @@ export interface PipelineRun {
   };
 }
 
+import { DEFAULT_SAVE_PREFERENCES, type SavePreferences, type SavedFile } from "../store/saves";
+
 export interface WorkspaceState {
   profile?: CandidateProfile;
   job?: JobPostingSpec;
@@ -57,9 +59,12 @@ export interface WorkspaceState {
   provenanceMap?: ProvenanceMapEntry[];
   dropped?: string[];
   runs: PipelineRun[];
+  /** Where and how resumes are saved to disk, and which files were written. */
+  savePreferences?: SavePreferences;
+  savedFiles?: SavedFile[];
 }
 
-export const EMPTY_STATE: WorkspaceState = { runs: [] };
+export const EMPTY_STATE: WorkspaceState = { runs: [], savePreferences: DEFAULT_SAVE_PREFERENCES, savedFiles: [] };
 
 function summarise(telemetry: ModelTelemetry): NonNullable<StageRecord["model"]> {
   return {
