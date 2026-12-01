@@ -160,6 +160,11 @@ export function renderPlainText(resume: TailoredResume): string {
     for (const pub of resume.extras.publications) out.push(`- ${pub}`);
     out.push("");
   }
+  if (resume.extras.languages.length) {
+    section("Languages");
+    out.push(resume.extras.languages.join(", "));
+    out.push("");
+  }
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
 }
 
@@ -266,6 +271,10 @@ export async function renderDocx(resume: TailoredResume): Promise<Buffer> {
   if (resume.extras.publications.length) {
     children.push(heading("Publications"));
     for (const pub of resume.extras.publications) children.push(body(pub, { bullet: true }));
+  }
+  if (resume.extras.languages.length) {
+    children.push(heading("Languages"));
+    children.push(body(resume.extras.languages.join(", ")));
   }
 
   const doc = new Document({
@@ -404,6 +413,9 @@ export async function renderPdf(resume: TailoredResume): Promise<Uint8Array> {
   listSection("Certifications", resume.certifications);
   listSection("Awards", resume.extras.awards);
   listSection("Publications", resume.extras.publications);
+  if (resume.extras.languages.length) {
+    listSection("Languages", [resume.extras.languages.join(", ")]);
+  }
 
   return doc.save();
 }

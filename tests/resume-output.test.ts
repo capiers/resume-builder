@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { authorProfile } from "@/lib/workers/profile-author";
 import { extractJobSpec } from "@/lib/workers/job-fetcher";
 import { tailorResume } from "@/lib/workers/resume-tailor";
-import { renderDocx, renderPdf, renderMarkdown } from "@/lib/workers/renderer";
+import { renderDocx, renderPdf, renderMarkdown, renderPlainText } from "@/lib/workers/renderer";
 import { buildProfile } from "@/lib/workers/profile-builder";
 import { parseResume } from "@/lib/workers/resume-parser";
 
@@ -127,4 +127,7 @@ Languages: English, German (B2)`,
 
   expect(resume.extras.languages).toEqual(["English", "German (B2)"]);
   expect(renderMarkdown(resume)).toContain("## Languages");
+  // The plain-text renderer uppercases headings; DOCX applies the template's transform.
+  expect(renderPlainText(resume)).toContain("LANGUAGES");
+  expect(renderPlainText(resume)).toContain("German (B2)");
 });

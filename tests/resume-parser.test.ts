@@ -338,4 +338,48 @@ Jun 2017 - Feb 2021
     expect(parsed.skills).toEqual(["Kafka", "PostgreSQL"]);
     expect(parsed.roles.map((r) => r.title)).toEqual(["Staff Engineer", "Senior Engineer"]);
   });
+
+  it("does not let an empty list label absorb the following role", () => {
+    const parsed = parse(`Jordan Ellis
+jordan@example.com
+
+Experience
+Staff Engineer, Northwind
+Mar 2021 - Present
+- Led migration cutting p99 from 840ms to 210ms
+
+Technologies:
+Kafka
+Senior Engineer, Acme
+Jun 2017 - Feb 2021
+- Rebuilt fraud scoring`);
+
+    expect(parsed.roles.map((r) => r.title)).toEqual(["Staff Engineer", "Senior Engineer"]);
+    expect(parsed.skills).toEqual(["Kafka"]);
+  });
+
+  it("reads awards and publications whether written as headings or inline labels", () => {
+    const headings = parse(`Jordan Ellis
+AWARDS
+Engineer of the Year 2023
+Dean's List 2014
+
+PUBLICATIONS
+Lovelace A. (2020). Event Sourcing at Scale. VLDB.`);
+    expect(headings.awards).toEqual(["Engineer of the Year 2023", "Dean's List 2014"]);
+    expect(headings.publications[0]).toContain("Event Sourcing at Scale");
+
+    const inline = parse(`Jordan Ellis
+Experience
+Staff Engineer, Northwind
+Mar 2021 - Present
+- Led migration cutting p99 from 840ms to 210ms
+
+Awards: Engineer of the Year 2023
+Publications: Lovelace A. (2020). Event Sourcing at Scale.`);
+    expect(inline.awards).toEqual(["Engineer of the Year 2023"]);
+    expect(inline.publications[0]).toContain("Event Sourcing at Scale");
+    // The award must not be appended to the role's achievement list.
+    expect(inline.roles[0]?.bullets).toHaveLength(1);
+  });
 });
