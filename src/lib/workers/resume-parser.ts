@@ -179,6 +179,18 @@ export function parseResume(input: ParseInput): ParsedResume {
   let listSection: string | null = null;
 
   /**
+   * True when a role header starts here, judged by a date range on the line itself or within
+   * the next two lines. Used to stop a list label from swallowing the following role.
+   */
+  function looksLikeRoleStart(index: number): boolean {
+    for (let next = index; next <= index + 2 && next < lines.length; next += 1) {
+      if (parseDateRange(lines[next]!.text)) return true;
+      if (isBulletLine(lines[next]!.text)) return false;
+    }
+    return false;
+  }
+
+  /**
    * Some resumes write a section as one labelled line ("Skills: TypeScript, Kafka") instead
    * of a heading. Read the label before heading detection so those values land in the right
    * section and stop being treated as experience prose. The label also opens a section, so
@@ -191,21 +203,35 @@ export function parseResume(input: ParseInput): ParsedResume {
   const LIST_KINDS = new Set(["skills", "languages", "certifications", "projects"]);
   const INLINE_KIND: Record<string, string> = {
     skill: "skills",
+    skills: "skills",
     "technical skill": "skills",
+    "technical skills": "skills",
     "core competency": "skills",
-    competency: "skills",
+    "core competencies": "skills",
+    competencies: "skills",
     technology: "skills",
+    technologies: "skills",
     tool: "skills",
+    tools: "skills",
     education: "education",
     experience: "experience",
     "professional experience": "experience",
     "work experience": "experience",
     project: "projects",
+    projects: "projects",
     certification: "certifications",
+    certifications: "certifications",
     language: "languages",
+    languages: "languages",
     summary: "summary",
     profile: "summary",
   };
+
+  /** "Technologies" must resolve as readily as "Technology". */
+  function inlineKind(label: string): string | undefined {
+    const lower = label.toLowerCase().trim();
+    return INLINE_KIND[lower] ?? INLINE_KIND[lower.replace(/s$/, "")];
+  }
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
@@ -215,7 +241,7 @@ export function parseResume(input: ParseInput): ParsedResume {
     if (i === 1 && !detectSectionHeading(line.text) && !KIND_LABEL.test(line.text)) continue;
     const inline = KIND_LABEL.exec(line.text);
     if (inline?.[2]) {
-      const kind = INLINE_KIND[inline[1]!.toLowerCase().replace(/s$/, "")] ?? INLINE_KIND[inline[1]!.toLowerCase()];
+      const kind = inlineKind(inline[1]!);
       if (kind) {
         const value = inline[2]!.trim();
         // The line's value moves to the inline list, so exclude the raw line from the
@@ -236,8 +262,11 @@ export function parseResume(input: ParseInput): ParsedResume {
     }
     if (listSection) {
       // A continuation line of the preceding list label ("Kafka" under "Technologies:").
-      if (isBulletLine(line.text) || parseDateRange(line.text) || detectSectionHeading(line.text)) {
+      // A line that begins a role ("Staff Engineer, Northwind" followed by a date) is not a
+      // list value, so the label closes and the role is read normally.
+      if (isBulletLine(line.text) || parseDateRange(line.text) || detectSectionHeading(line.text) || looksLikeRoleStart(i)) {
         listSection = null;
+        currentSection = "experience";
       } else if (sectionOf[i] === "header") {
         inlineSections.push(`${listSection}\u0000${stripBulletPrefix(line.text)}`);
         sectionOf[i] = "inline";

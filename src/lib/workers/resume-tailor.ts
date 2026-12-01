@@ -506,6 +506,7 @@ export function tailorResume(input: {
       ),
       awards: profile.awards,
       publications: profile.publications,
+      languages: profile.languages,
     },
     omitted: {
       bullets: omittedBullets.length,

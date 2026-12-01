@@ -3,6 +3,8 @@ import { authorProfile } from "@/lib/workers/profile-author";
 import { extractJobSpec } from "@/lib/workers/job-fetcher";
 import { tailorResume } from "@/lib/workers/resume-tailor";
 import { renderDocx, renderPdf, renderMarkdown } from "@/lib/workers/renderer";
+import { buildProfile } from "@/lib/workers/profile-builder";
+import { parseResume } from "@/lib/workers/resume-parser";
 
 const manual = {
   name: "Jordan Ellis", headline: "Staff Software Engineer", email: "j@example.com", phone: "", location: "", links: [], summary: "Payments engineer.",
@@ -97,4 +99,32 @@ it("carries projects, awards and publications into every format", async () => { 
   expect(md).toContain("Engineer of the Year 2023");
   const pdf = Buffer.from(await renderPdf(resume));
   expect(pdf.length).toBeGreaterThan(1000);
+});
+
+it("carries languages from the imported resume into the rendered output", () => {
+  const { profile } = buildProfile({
+    parsed: parseResume({
+      text: `Jordan Ellis
+jordan@example.com
+
+Experience
+Staff Engineer, Northwind
+Mar 2021 - Present
+- Led migration cutting p99 from 840ms to 210ms
+
+Languages: English, German (B2)`,
+      sourceLabel: "text:test",
+    }),
+  });
+  expect(profile.languages).toEqual(["English", "German (B2)"]);
+
+  const job = extractJobSpec({ text: "Senior Engineer\nRequirements\n- Kafka\n", id: "j" });
+  const { resume } = tailorResume({
+    profile,
+    job,
+    options: { targetLength: "two_page", layout: "chronological", style: "modern" },
+  });
+
+  expect(resume.extras.languages).toEqual(["English", "German (B2)"]);
+  expect(renderMarkdown(resume)).toContain("## Languages");
 });

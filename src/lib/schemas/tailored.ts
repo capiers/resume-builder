@@ -74,15 +74,16 @@ export const TailoredResumeSchema = z.object({
   certifications: z.array(z.string()),
   /**
    * Profile sections that are not tailored per job but must not be silently lost:
-   * projects, awards and publications. They are carried through verbatim.
+   * projects, awards, publications and languages. They are carried through verbatim.
    */
   extras: z
     .object({
       projects: z.array(z.string()).default([]),
       awards: z.array(z.string()).default([]),
       publications: z.array(z.string()).default([]),
+      languages: z.array(z.string()).default([]),
     })
-    .default({ projects: [], awards: [], publications: [] }),
+    .default({ projects: [], awards: [], publications: [], languages: [] }),
   coverage: CoverageMatrixSchema,
   /** requirements where the candidate has no supporting evidence */
   gaps: z.array(
