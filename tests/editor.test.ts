@@ -1,0 +1,342 @@
+import { describe, expect, it } from "vitest";
+import { applyResumeEdits, ResumeEditSchema, resumeLooksRedacted } from "@/lib/workers/resume-editor";
+import { verifyArtifact } from "@/lib/workers/artifact-check";
+import { renderMarkdown } from "@/lib/workers/renderer";
+import { authorProfile } from "@/lib/workers/profile-author";
+import { extractJobSpec } from "@/lib/workers/job-fetcher";
+import { tailorResume } from "@/lib/workers/resume-tailor";
+
+function build() {
+  const profile = authorProfile({
+    manual: {
+      name: "Jordan Ellis",
+      headline: "Staff Software Engineer",
+      email: "jordan@example.com",
+      phone: "",
+      location: "",
+      links: [],
+      summary: "Payments engineer.",
+      roles: [
+        {
+          title: "Staff Engineer",
+          organization: "Northwind",
+          start: "2021-03",
+          end: "present",
+          bullets: [
+            "Led migration cutting p99 from 840ms to 210ms for 40M accounts",
+            "Reduced reconciliation incidents by 63%",
+          ],
+        },
+      ],
+      skills: ["TypeScript", "Kafka"],
+      education: [],
+      certifications: [],
+    },
+  });
+  const job = extractJobSpec({ text: "Senior Engineer\nRequirements\n- Kafka\n", id: "job.edit" });
+  return tailorResume({ profile, job, options: { targetLength: "one_page", layout: "chronological", style: "classic" } });
+}
+
+describe("editing a finished resume", () => {
+  it("rewrites a bullet and attributes it to the user", () => {
+    const { resume, provenanceMap } = build();
+    const bulletId = resume.roles[0]!.bullets[0]!.id;
+    const result = applyResumeEdits({
+      resume,
+      provenanceMap,
+      edit: {
+        roles: [
+          {
+            sourceRoleId: resume.roles[0]!.sourceRoleId,
+            bullets: resume.roles[0]!.bullets.map((b) =>
+              b.id === bulletId ? { id: b.id, text: "Rebuilt the ledger, cutting p99 from 840ms to 210ms" } : { id: b.id, text: b.text },
+            ),
+          },
+        ],
+      },
+    });
+
+    const edited = result.resume.roles[0]!.bullets[0]!;
+    expect(edited.text).toBe("Rebuilt the ledger, cutting p99 from 840ms to 210ms");
+    expect(edited.edited).toBe(true);
+    expect(result.changed).toBe(1);
+
+    // The provenance must include a record of the edit whose quote is the new text, and
+    // the original quote must still be there so the audit trail is intact. A profile built
+    // from scratch is also user-authored, so identify the edit by its sourceRef.
+    const entry = result.provenanceMap.find((e) => e.lineId === edited.id)!;
+    const editRecord = entry.provenance.find((p) => p.sourceRef.startsWith("edit:"));
+    expect(editRecord?.quote).toBe(edited.text);
+    expect(entry.provenance.length).toBeGreaterThan(1);
+  });
+
+  it("passes the artifact check after an edit, because the line cites itself", () => {
+    const { resume, provenanceMap } = build();
+    const role = resume.roles[0]!;
+    const result = applyResumeEdits({
+      resume,
+      provenanceMap,
+      edit: {
+        roles: [
+          {
+            sourceRoleId: role.sourceRoleId,
+            bullets: [{ id: role.bullets[0]!.id, text: "Cut p99 latency by 75% for 40M accounts" }, { id: role.bullets[1]!.id, text: role.bullets[1]!.text }],
+          },
+        ],
+      },
+    });
+    const check = verifyArtifact(result.resume, result.provenanceMap);
+    expect(check.ok).toBe(true);
+  });
+
+  it("lets the user add a bullet that did not exist", () => {
+    const { resume, provenanceMap } = build();
+    const role = resume.roles[0]!;
+    const before = role.bullets.length;
+    const result = applyResumeEdits({
+      resume,
+      provenanceMap,
+      edit: {
+        roles: [
+          {
+            sourceRoleId: role.sourceRoleId,
+            bullets: [
+              ...role.bullets.map((b) => ({ id: b.id, text: b.text })),
+              { text: "Introduced idempotency keys across 12 services" },
+            ],
+          },
+        ],
+      },
+    });
+    const bullets = result.resume.roles[0]!.bullets;
+    expect(bullets).toHaveLength(before + 1);
+    expect(bullets.at(-1)!.text).toContain("idempotency keys");
+    expect(bullets.at(-1)!.edited).toBe(true);
+    // It has a resolvable provenance record like any other line.
+    expect(result.provenanceMap.some((e) => e.lineId === bullets.at(-1)!.id)).toBe(true);
+  });
+
+  it("removes a line the user blanks rather than leaving an empty bullet", () => {
+    const { resume, provenanceMap } = build();
+    const role = resume.roles[0]!;
+    const result = applyResumeEdits({
+      resume,
+      provenanceMap,
+      edit: {
+        roles: [
+          {
+            sourceRoleId: role.sourceRoleId,
+            bullets: [{ id: role.bullets[0]!.id, text: "" }, { id: role.bullets[1]!.id, text: role.bullets[1]!.text }],
+          },
+        ],
+      },
+    });
+    expect(result.resume.roles[0]!.bullets).toHaveLength(role.bullets.length - 1);
+    expect(result.resume.roles[0]!.bullets.every((b) => b.text.trim().length > 0)).toBe(true);
+    expect(result.removed).toBe(1);
+  });
+
+  it("edits the summary and marks the resume as edited", () => {
+    const { resume, provenanceMap } = build();
+    const result = applyResumeEdits({
+      resume,
+      provenanceMap,
+      edit: { summary: "Staff engineer who owns ledger reliability end to end." },
+    });
+    expect(result.resume.summary.text).toBe("Staff engineer who owns ledger reliability end to end.");
+    expect(result.resume.summary.provenanceIds).toHaveLength(1);
+    expect(result.resume.notes.join(" ")).toMatch(/Edited by you/);
+    expect(result.resume.notes.join(" ")).toMatch(/your words, not the model's/);
+  });
+
+  it("edits role title, employer and dates", () => {
+    const { resume, provenanceMap } = build();
+    const role = resume.roles[0]!;
+    const result = applyResumeEdits({
+      resume,
+      provenanceMap,
+      edit: {
+        roles: [
+          {
+            sourceRoleId: role.sourceRoleId,
+            title: "Principal Engineer",
+            organization: "Northwind Payments Inc.",
+            dates: "Mar 2021 – Present",
+            bullets: role.bullets.map((b) => ({ id: b.id, text: b.text })),
+          },
+        ],
+      },
+    });
+    const edited = result.resume.roles[0]!;
+    expect(edited.title).toBe("Principal Engineer");
+    expect(edited.organization).toBe("Northwind Payments Inc.");
+    expect(edited.dates).toBe("Mar 2021 – Present");
+    expect(edited.edited).toBe(true);
+  });
+
+  it("changes nothing when the draft matches the saved resume", () => {
+    const { resume, provenanceMap } = build();
+    const role = resume.roles[0]!;
+    const result = applyResumeEdits({
+      resume,
+      provenanceMap,
+      edit: {
+        summary: resume.summary.text,
+        identity: { name: resume.identity.name, headline: resume.identity.headline },
+        skills: resume.skills,
+        roles: [
+          {
+            sourceRoleId: role.sourceRoleId,
+            title: role.title,
+            organization: role.organization,
+            dates: role.dates,
+            bullets: role.bullets.map((b) => ({ id: b.id, text: b.text })),
+          },
+        ],
+      },
+    });
+    expect(result.changed).toBe(0);
+    expect(result.removed).toBe(0);
+    expect(result.resume.roles[0]!.bullets.every((b) => !b.edited)).toBe(true);
+  });
+
+  it("carries edits into the exported markdown", () => {
+    const { resume, provenanceMap } = build();
+    const role = resume.roles[0]!;
+    const result = applyResumeEdits({
+      resume,
+      provenanceMap,
+      edit: {
+        roles: [
+          {
+            sourceRoleId: role.sourceRoleId,
+            bullets: [{ id: role.bullets[0]!.id, text: "Owned the ledger migration for 40M accounts" }, { id: role.bullets[1]!.id, text: role.bullets[1]!.text }],
+          },
+        ],
+      },
+    });
+    const md = renderMarkdown(result.resume);
+    expect(md).toContain("Owned the ledger migration for 40M accounts");
+    // The bullet line itself is replaced; the summary may legitimately quote the same
+    // facts, so check under the Experience heading rather than across the document.
+    const experience = md.slice(md.indexOf("## Experience"));
+    expect(experience).not.toContain("Led migration cutting p99");
+  });
+
+  it("leaves the build's omission counts alone when lines are added", () => {
+    const { resume, provenanceMap } = build();
+    const role = resume.roles[0]!;
+    const before = { ...resume.omitted };
+    const result = applyResumeEdits({
+      resume,
+      provenanceMap,
+      edit: {
+        roles: [
+          {
+            sourceRoleId: role.sourceRoleId,
+            bullets: [
+              ...role.bullets.map((b) => ({ id: b.id, text: b.text })),
+              { text: "Another achievement entirely" },
+            ],
+          },
+        ],
+      },
+    });
+    // Omissions describe what the page budget dropped from the profile; adding a line of
+    // the user's own must not make them look as though nothing was dropped.
+    expect(result.resume.omitted).toEqual(before);
+  });
+
+  it("drops provenance for a deleted line rather than leaving it in the audit trail", () => {
+    const { resume, provenanceMap } = build();
+    const role = resume.roles[0]!;
+    const deletedId = role.bullets[1]!.id;
+    expect(provenanceMap.some((e) => e.lineId === deletedId)).toBe(true);
+
+    const result = applyResumeEdits({
+      resume,
+      provenanceMap,
+      edit: {
+        roles: [
+          {
+            sourceRoleId: role.sourceRoleId,
+            bullets: [{ id: role.bullets[0]!.id, text: role.bullets[0]!.text }],
+          },
+        ],
+      },
+    });
+    // The Provenance tab lists the lines in this resume, so a deleted line must not remain.
+    expect(result.provenanceMap.some((e) => e.lineId === deletedId)).toBe(false);
+    const live = new Set([
+      "summary",
+      ...result.resume.roles.flatMap((r) => r.bullets.map((b) => b.id)),
+    ]);
+    expect(result.provenanceMap.every((e) => live.has(e.lineId))).toBe(true);
+  });
+
+  it("records a provenance entry for a changed role header", () => {
+    const { resume, provenanceMap } = build();
+    const role = resume.roles[0]!;
+    const result = applyResumeEdits({
+      resume,
+      provenanceMap,
+      edit: {
+        roles: [{ sourceRoleId: role.sourceRoleId, title: "Principal Engineer" }],
+      },
+    });
+    const edited = result.resume.roles[0]!;
+    expect(edited.provenanceIds.length).toBeGreaterThan(0);
+    const entry = result.provenanceMap.find((e) => e.lineId === `${role.sourceRoleId}.header`);
+    expect(entry).toBeDefined();
+    expect(entry!.provenance.some((p) => p.sourceType === "user_answer" && p.quote.includes("Principal Engineer"))).toBe(
+      true,
+    );
+    // A header-only edit must leave the bullets untouched.
+    expect(edited.bullets).toHaveLength(role.bullets.length);
+  });
+
+  it("counts the lines the user wrote", () => {
+    const { resume, provenanceMap } = build();
+    const role = resume.roles[0]!;
+    const result = applyResumeEdits({
+      resume,
+      provenanceMap,
+      edit: {
+        roles: [
+          {
+            sourceRoleId: role.sourceRoleId,
+            bullets: [
+              { id: role.bullets[0]!.id, text: "Rewritten by the user" },
+              { id: role.bullets[1]!.id, text: role.bullets[1]!.text },
+            ],
+          },
+        ],
+      },
+    });
+    expect(result.editedCount).toBe(1);
+  });
+
+  it("reports a redacted document so the UI can warn", () => {
+    const { resume } = build();
+    expect(resumeLooksRedacted(resume)).toBe(false);
+    const withToken = structuredClone(resume);
+    withToken.roles[0]!.bullets[0]!.text = "Contact \u27e6EMAIL1\u27e7 for details";
+    expect(resumeLooksRedacted(withToken)).toBe(true);
+  });
+
+  it("ignores an edit aimed at a role that is not in the resume", () => {
+    const { resume, provenanceMap } = build();
+    const result = applyResumeEdits({
+      resume,
+      provenanceMap,
+      edit: { roles: [{ sourceRoleId: "no-such-role", bullets: [{ text: "ghost" }] }] },
+    });
+    expect(result.changed).toBe(0);
+    expect(result.resume.roles[0]!.bullets).toHaveLength(resume.roles[0]!.bullets.length);
+  });
+
+  it("validates the edit shape", () => {
+    expect(ResumeEditSchema.safeParse({ roles: "nope" }).success).toBe(false);
+    expect(ResumeEditSchema.safeParse({}).success).toBe(true);
+  });
+});

@@ -285,6 +285,7 @@ export async function tailorResumeWithModel(input: {
         sourceBulletIds: [...new Set(sources.map((s) => s!.id))],
         provenanceIds,
         requirementIds: [],
+        edited: false,
       });
       used += 1;
     }
@@ -297,6 +298,8 @@ export async function tailorResumeWithModel(input: {
         dates: role.dates ? rangeToLabel(role.dates.start, role.dates.end) : undefined,
         relevance: 1,
         bullets: kept,
+        provenanceIds: [],
+        edited: false,
       });
     }
   }

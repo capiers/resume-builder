@@ -362,7 +362,10 @@ export function tailorResume(input: {
       sourceBulletIds: [b.sourceBulletId],
       provenanceIds: b.provenanceIds,
       requirementIds: b.requirementIds,
+      edited: false,
     })),
+    provenanceIds: [],
+    edited: false,
   }));
 
   const topBullet = roles.flatMap((r) => r.bullets).find((b) => /\d/.test(b.text))?.text;
