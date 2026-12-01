@@ -1,5 +1,5 @@
 import type { ProvenanceMapEntry, TailoredResume } from "../schemas/tailored";
-import { assertGrounded } from "./resume-tailor";
+import { assertGrounded, numbersIn } from "./resume-tailor";
 
 export interface ArtifactCheck {
   ok: boolean;
@@ -8,13 +8,24 @@ export interface ArtifactCheck {
 }
 
 /**
- * resume_critic pass over the generated artifact (not the profile). It re-runs the
- * grounding guard against each line's recorded source quotes, so a line whose text
- * drifted from its provenance is caught here even if the tailor let it through.
+ * resume_critic pass over the generated artifact (not the profile).
+ *
+ * A model-written line is allowed to rephrase, so this check is evidence-based: every
+ * number must appear in a real source quote with its unit, provenance must resolve, and
+ * the document must stay ATS-readable. `strict` restores the word-for-word check, which
+ * is right for the deterministic tailor where wording is copied rather than rewritten.
  */
-export function verifyArtifact(resume: TailoredResume, provenanceMap: ProvenanceMapEntry[]): ArtifactCheck {
+export function verifyArtifact(
+  resume: TailoredResume,
+  provenanceMap: ProvenanceMapEntry[],
+  options: { strict?: boolean } = {},
+): ArtifactCheck {
+  const strict = options.strict ?? false;
   const findings: ArtifactCheck["findings"] = [];
   const byLine = new Map(provenanceMap.map((entry) => [entry.lineId, entry]));
+  // A summary is assembled from several sources, so validate its numbers against the
+  // whole profile rather than requiring one quote to contain every sentence.
+  const allNumbers = new Set(provenanceMap.flatMap((e) => e.provenance.flatMap((p) => numbersIn(p.quote))));
 
   let checkedLines = 0;
   for (const role of resume.roles) {
@@ -35,16 +46,28 @@ export function verifyArtifact(resume: TailoredResume, provenanceMap: Provenance
         });
         continue;
       }
-      const guard = assertGrounded(
-        { text: bullet.text, provenanceIds: bullet.provenanceIds },
-        entry.provenance.map((p) => p.quote),
-      );
-      if (!guard.ok) {
+      if (strict) {
+        const guard = assertGrounded(
+          { text: bullet.text, provenanceIds: bullet.provenanceIds },
+          entry.provenance.map((p) => p.quote),
+        );
+        if (!guard.ok) {
+          findings.push({
+            severity: "critical",
+            finding: `Line ${bullet.id} does not match its source quote (${
+              [...guard.offending, ...guard.unsupportedWords].join(", ") || "no provenance"
+            }).`,
+          });
+        }
+        continue;
+      }
+      // Rephrasing is permitted, but a number that is not in the cited source is not.
+      const sourceNumbers = new Set(entry.provenance.flatMap((p) => numbersIn(p.quote)));
+      const invented = numbersIn(bullet.text).filter((n) => !sourceNumbers.has(n));
+      if (invented.length > 0) {
         findings.push({
           severity: "critical",
-          finding: `Line ${bullet.id} does not match its source quote (${
-            [...guard.offending, ...guard.unsupportedWords].join(", ") || "no provenance"
-          }).`,
+          finding: `Line ${bullet.id} introduces ${invented.join(", ")}, which is not in its source.`,
         });
       }
     }
@@ -54,12 +77,12 @@ export function verifyArtifact(resume: TailoredResume, provenanceMap: Provenance
     if (resume.summary.provenanceIds.length === 0) {
       findings.push({ severity: "high", finding: "The summary has no provenance and must not ship." });
     } else {
-      const byId = new Map(provenanceMap.flatMap((e) => e.provenance).map((p) => [p.id, p]));
-      const quotes = resume.summary.provenanceIds
-        .map((id) => byId.get(id)?.quote)
-        .filter((q): q is string => Boolean(q));
-      if (quotes.length === 0) {
-        findings.push({ severity: "high", finding: "The summary references provenance that cannot be resolved." });
+      const invented = numbersIn(resume.summary.text).filter((n) => !allNumbers.has(n));
+      if (invented.length > 0) {
+        findings.push({
+          severity: "high",
+          finding: `The summary introduces ${invented.join(", ")}, which is not in your profile.`,
+        });
       }
     }
   }

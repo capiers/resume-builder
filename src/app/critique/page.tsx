@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { api } from "@/components/client";
+import { api, ApiError } from "@/components/client";
 import {
   IconAlert,
   IconArrowRight,
@@ -50,6 +50,7 @@ export default function CritiquePage() {
   const [report, setReport] = useState<CritiqueReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [hasProfile, setHasProfile] = useState(true);
   const [hasRoles, setHasRoles] = useState(true);
@@ -77,6 +78,7 @@ export default function CritiquePage() {
   async function run() {
     setBusy(true);
     setError(null);
+    setHint(null);
     try {
       const data = await api<{ ok: boolean; critique: CritiqueReport }>("/api/critique", {
         method: "POST",
@@ -84,6 +86,7 @@ export default function CritiquePage() {
       setReport(data.critique);
     } catch (err) {
       setError((err as Error).message);
+      if (err instanceof ApiError) setHint(err.hint ?? null);
     } finally {
       setBusy(false);
     }
@@ -155,7 +158,13 @@ export default function CritiquePage() {
 
       {error && (
         <div className="alert bad mb-16" role="alert">
-          {error}
+          <strong>Could not complete the AI review.</strong> {error}
+          {hint && <p style={{ marginTop: 4 }}>{hint}</p>}
+          <p style={{ marginTop: 8 }}>
+            <Link href="/settings" className="small">
+              Check AI settings
+            </Link>
+          </p>
         </div>
       )}
 
@@ -181,17 +190,28 @@ export default function CritiquePage() {
             <section className="card">
               <div className="card-head">
                 <span className="card-title">Your scores</span>
-                {report.gapAlerts.length > 0 ? (
-                  <span className="badge bad">
-                    <IconAlert size={12} />
-                    {`${report.gapAlerts.length} uncovered requirement${report.gapAlerts.length === 1 ? "" : "s"}`}
-                  </span>
-                ) : (
-                  <span className="badge good">
-                    <IconCheckCircle size={12} />
-                    No open gaps
-                  </span>
-                )}
+                <span className="row" style={{ gap: 6 }}>
+                  {report.source === "llm" ? (
+                    <span className="badge accent" title="Scored by the reasoning model">
+                      AI review
+                    </span>
+                  ) : (
+                    <span className="badge neutral" title="Scored by the built-in rubric, no model call">
+                      Built-in rubric
+                    </span>
+                  )}
+                  {report.gapAlerts.length > 0 ? (
+                    <span className="badge bad">
+                      <IconAlert size={12} />
+                      {`${report.gapAlerts.length} uncovered requirement${report.gapAlerts.length === 1 ? "" : "s"}`}
+                    </span>
+                  ) : (
+                    <span className="badge good">
+                      <IconCheckCircle size={12} />
+                      No open gaps
+                    </span>
+                  )}
+                </span>
               </div>
               <div className="card-body">
                 <div className="score-hero">
@@ -239,6 +259,18 @@ export default function CritiquePage() {
                     );
                   })}
                 </div>
+
+                {report.strengths.length > 0 && (
+                  <>
+                    <hr className="divider" />
+                    <div className="section-label">What already works</div>
+                    <ul className="bullets" style={{ margin: 0 }}>
+                      {report.strengths.map((strength) => (
+                        <li key={strength}>{strength}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
 
                 {report.gapAlerts.length > 0 && (
                   <>

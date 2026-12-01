@@ -1,16 +1,22 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { tailorResume } from "@/lib/workers/resume-tailor";
+import { tailorResumeWithModel } from "@/lib/workers/ai-tailor";
 import { layoutLint, renderMarkdown } from "@/lib/workers/renderer";
 import { verifyArtifact } from "@/lib/workers/artifact-check";
 import { loadWorkspace, saveWorkspace } from "@/lib/store/workspace";
 import { PipelineRecorder } from "@/lib/pipeline/state";
+import { aiErrorResponse } from "@/lib/api/ai-errors";
+import { modelFor } from "@/lib/ai/models";
+import { AiResponseError } from "@/lib/ai/openrouter";
 
 export const runtime = "nodejs";
+export const maxDuration = 150;
 
 const OptionsSchema = z.object({
   targetLength: z.enum(["one_page", "two_page", "full_cv"]).default("one_page"),
   layout: z.enum(["chronological", "skills_highlighted"]).default("chronological"),
+  useDeterministic: z.boolean().default(false),
 });
 
 export async function POST(request: Request): Promise<Response> {
@@ -26,34 +32,88 @@ export async function POST(request: Request): Promise<Response> {
   const raw = (await request.json().catch(() => ({}))) as unknown;
   const options = OptionsSchema.parse(raw ?? {});
   const recorder = new PipelineRecorder();
+  const tailorOptions = { targetLength: options.targetLength, layout: options.layout };
 
-  const result = recorder.record("resume_tailor", "selected and reordered bullets with provenance", () =>
-    tailorResume({ profile: state.profile!, job: state.job!, critique: state.critique, options }),
-  );
-  const lint = recorder.record("format_renderer", "rendered markdown preview and linted layout", () =>
-    layoutLint(renderMarkdown(result.resume), result.resume.targetLength),
-  );
-  // This is a grounding re-check of the generated artifact, not a re-scoring of the
-  // profile: it verifies that every emitted line traces to provenance and that the
-  // target resume still passes ATS structure checks.
-  const check = recorder.record("resume_critic", "verified grounding and ATS structure of the generated artifact", () =>
-    verifyArtifact(result.resume, result.provenanceMap),
-  );
+  try {
+    let result: {
+      resume: Awaited<ReturnType<typeof tailorResume>>["resume"];
+      provenanceMap: Awaited<ReturnType<typeof tailorResume>>["provenanceMap"];
+      dropped: string[];
+      usedFallback: boolean;
+    };
 
-  state.resume = result.resume;
-  state.provenanceMap = result.provenanceMap;
-  state.dropped = result.dropped;
-  state.runs = [...state.runs.slice(-19), recorder.toRun()];
-  await saveWorkspace(workspaceId, state);
+    if (options.useDeterministic) {
+      result = recorder.record("resume_tailor", "selected and reordered bullets without a model", () => ({
+        ...tailorResume({ profile: state.profile!, job: state.job!, critique: state.critique, options: tailorOptions }),
+        usedFallback: false,
+      }));
+    } else {
+      const model = modelFor("resume_tailor");
+      try {
+        result = await recorder.recordModel("resume_tailor", `rewritten by ${model.model}`, async () => {
+          const tailored = await tailorResumeWithModel({
+            profile: state.profile!,
+            job: state.job!,
+            critique: state.critique,
+            options: tailorOptions,
+          });
+          return {
+            data: {
+              resume: tailored.resume,
+              provenanceMap: tailored.provenanceMap,
+              dropped: tailored.dropped,
+              usedFallback: tailored.usedFallback,
+            },
+            telemetry: tailored.telemetry,
+          };
+        });
+      } catch (error) {
+        // A model that returns nothing usable is a hard failure when the user asked for
+        // AI output. The deterministic tailor is only used when they asked for it, or
+        // when the spec-sanctioned guard rejects everything — never silently.
+        if (error instanceof AiResponseError && /no bullet that could be verified/i.test(error.message)) {
+          recorder.skip("resume_tailor", "model output failed the grounding guard");
+          result = recorder.record("grounding_verifier", "rebuilt deterministically after the model output was rejected", () => ({
+            ...tailorResume({ profile: state.profile!, job: state.job!, critique: state.critique, options: tailorOptions }),
+            usedFallback: true,
+          }));
+        } else {
+          throw error;
+        }
+      }
+    }
 
-  return NextResponse.json({
-    ok: true,
-    resume: result.resume,
-    provenanceMap: result.provenanceMap,
-    dropped: result.dropped,
-    lint,
-    verification: check,
-    markdown: renderMarkdown(result.resume),
-    run: recorder.toRun(),
-  });
+    const lint = recorder.record("format_renderer", "rendered markdown preview and linted layout", () =>
+      layoutLint(renderMarkdown(result.resume), result.resume.targetLength),
+    );
+    const check = recorder.record("grounding_verifier", "re-verified every emitted line against its source", () =>
+      // Word-for-word when the deterministic tailor copied the text, evidence-based when
+      // the model rewrote it.
+      verifyArtifact(result.resume, result.provenanceMap, {
+        strict: options.useDeterministic || result.usedFallback,
+      }),
+    );
+
+    state.resume = result.resume;
+    state.provenanceMap = result.provenanceMap;
+    state.dropped = result.dropped;
+    state.runs = [...state.runs.slice(-19), recorder.toRun()];
+    await saveWorkspace(workspaceId, state);
+
+    return NextResponse.json({
+      ok: true,
+      resume: result.resume,
+      provenanceMap: result.provenanceMap,
+      dropped: result.dropped,
+      usedFallback: result.usedFallback,
+      lint,
+      verification: check,
+      markdown: renderMarkdown(result.resume),
+      run: recorder.toRun(),
+    });
+  } catch (error) {
+    state.runs = [...state.runs.slice(-19), recorder.toRun()];
+    await saveWorkspace(workspaceId, state);
+    return aiErrorResponse(error);
+  }
 }

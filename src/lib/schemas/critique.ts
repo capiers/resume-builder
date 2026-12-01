@@ -32,6 +32,8 @@ export type RewriteSuggestion = z.infer<typeof RewriteSuggestionSchema>;
 export const CritiqueReportSchema = z.object({
   id: z.string(),
   createdAt: z.string(),
+  /** How the report was produced, surfaced so the UI never implies AI when there was none. */
+  source: z.enum(["llm", "deterministic"]).default("deterministic"),
   scores: z.object({
     /** 0-100 per rubric */
     clarity: z.number().min(0).max(100),
@@ -42,6 +44,8 @@ export const CritiqueReportSchema = z.object({
     grounding: z.number().min(0).max(100),
     overall: z.number().min(0).max(100),
   }),
+  /** What already works, so a critique is not only a list of faults. */
+  strengths: z.array(z.string()).default([]),
   findings: z.array(CritiqueFindingSchema),
   rewrites: z.array(RewriteSuggestionSchema),
   gapAlerts: z.array(z.string()),

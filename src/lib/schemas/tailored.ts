@@ -21,6 +21,7 @@ export const TailoredRoleSchema = z.object({
   bullets: z.array(TailoredBulletSchema),
   relevance: z.number().min(0).max(1),
 });
+export type TailoredRole = z.infer<typeof TailoredRoleSchema>;
 
 export const TailoredResumeSchema = z.object({
   id: z.string(),
