@@ -300,17 +300,15 @@ Workspace data is stored as JSON under the OS app-data directory
 
 ## Agent access (MCP server)
 
-The same capabilities are available to an AI agent — Claude Desktop, or any MCP client — through a
-local MCP server. **The app does not launch or embed it:** a host spawns `mcp/server.mjs` as a
-separate process, and the two share only the workspace file on disk. It runs over stdio and never
-touches the provider keys.
+The server **ships with the app**: `mcp/server.mjs` is committed and self-contained, so a user
+needs no build step and no `node_modules` to launch it. The app still does not start it — a host
+spawns it as a separate process, and the two share only the workspace file on disk. It runs over
+stdio and never touches the provider keys.
 
-The bundle is generated, not committed, so build it once after cloning — `npm install` does this
-automatically via `postinstall`:
+Regenerate the bundle after changing `src/mcp/`:
 
 ```bash
-npm install          # also builds mcp/server.mjs
-npm run build:mcp    # or build it explicitly
+npm run build:mcp    # rewrites the committed mcp/server.mjs
 npm run mcp:smoke    # runs a full workflow over real MCP stdio
 ```
 

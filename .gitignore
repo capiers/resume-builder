@@ -11,5 +11,6 @@ next-env.d.ts
 
 tsconfig.tsbuildinfo
 
-# Generated MCP server bundle (npm run build:mcp)
-mcp/server.mjs
+# Note: mcp/server.mjs is intentionally committed so the MCP server ships with the app.
+# It is a self-contained bundle (no node_modules needed). `npm run build:mcp` regenerates it;
+# tests/mcp/bundle.test.ts fails if it drifts from src/mcp. Do not add it back to this file.

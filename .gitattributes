@@ -1,0 +1,4 @@
+# The MCP server bundle is a committed, generated artifact that ships with the app. It must
+# arrive byte-identical to what the bundler wrote, so line endings are not converted: a
+# rewrite would churn 6MB in diffs and risk changing output between machines.
+mcp/server.mjs -text
