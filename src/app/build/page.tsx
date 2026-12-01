@@ -148,6 +148,30 @@ export default function BuildPage() {
     setBusy(true);
     setError(null);
     setIssues([]);
+    // Catch the two mistakes a form user actually makes before a round trip.
+    const incomplete = roles.filter(
+      (role) => Boolean(role.title.trim()) !== Boolean(role.organization.trim()),
+    );
+    if (incomplete.length) {
+      setError("Some details need fixing.");
+      setIssues([
+        {
+          path: "roles",
+          message: "Each role needs both a job title and an employer.",
+        },
+      ]);
+      setBusy(false);
+      return;
+    }
+    const reversed = roles.filter(
+      (role) => !role.current && role.start && role.end && role.end < role.start,
+    );
+    if (reversed.length) {
+      setError("Some details need fixing.");
+      setIssues([{ path: "roles", message: "A role ends before it starts. Check the dates." }]);
+      setBusy(false);
+      return;
+    }
     try {
       const payload = {
         manual: {

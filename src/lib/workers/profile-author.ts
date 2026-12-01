@@ -6,14 +6,26 @@ const YearMonth = z
   .trim()
   .regex(/^\d{4}(-\d{2})?$/, "Use YYYY or YYYY-MM, for example 2021-03");
 
-export const ManualRoleInputSchema = z.object({
-  title: z.string().trim().min(2, "Add a job title"),
-  organization: z.string().trim().min(1, "Add an employer or project name"),
-  location: z.string().trim().optional(),
-  start: YearMonth,
-  end: z.union([YearMonth, z.literal("present")]),
-  bullets: z.array(z.string().trim().min(4, "Each achievement needs at least a few words")).default([]),
-});
+export const ManualRoleInputSchema = z
+  .object({
+    title: z.string().trim().min(2, "Add a job title"),
+    organization: z.string().trim().min(1, "Add an employer or project name"),
+    location: z.string().trim().optional(),
+    start: YearMonth,
+    end: z.union([YearMonth, z.literal("present")]),
+    bullets: z.array(z.string().trim().min(4, "Each achievement needs at least a few words")).default([]),
+  })
+  .refine(
+    (role) => {
+      if (role.end === "present") return true;
+      const toNumber = (value: string) => {
+        const [year, month] = value.split("-");
+        return Number(year) * 12 + Number(month ?? 1);
+      };
+      return toNumber(role.end) >= toNumber(role.start);
+    },
+    { message: "The end date cannot be before the start date", path: ["end"] },
+  );
 export type ManualRoleInput = z.infer<typeof ManualRoleInputSchema>;
 
 export const ManualProfileInputSchema = z.object({

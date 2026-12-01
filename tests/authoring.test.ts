@@ -86,6 +86,49 @@ describe("from-scratch authoring", () => {
     expect(ManualProfileInputSchema.safeParse(badDate).success).toBe(false);
   });
 
+  it("rejects a role that ends before it starts", () => {
+    const reversed = {
+      ...TYPED,
+      roles: [{ ...TYPED.roles[0]!, start: "2024-01", end: "2020-01" }],
+    };
+    const parsed = ManualProfileInputSchema.safeParse(reversed);
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues.some((i) => /before the start date/i.test(i.message))).toBe(true);
+    }
+  });
+
+  it("accepts a role that is still current", () => {
+    const current = { ...TYPED, roles: [{ ...TYPED.roles[0]!, start: "2024-01", end: "present" }] };
+    expect(ManualProfileInputSchema.safeParse(current).success).toBe(true);
+  });
+
+  it("never leaves a bullet citing text that no longer matches it", () => {
+    const first = authorProfile({ manual: TYPED });
+    // Same role, same dates, but the achievement text now carries a different number.
+    const edited = {
+      ...TYPED,
+      roles: [{ ...TYPED.roles[0]!, bullets: ["Rebuilt the dispatch schedule, cutting late deliveries by 90%"] }],
+    };
+    const second = authorProfile({ manual: edited, existing: first });
+    const bullet = second.roles[0]!.bullets[0]!;
+    const quotes = bullet.provenanceIds.map((id) => second.provenance.find((p) => p.id === id)?.quote ?? "");
+    expect(quotes).toContain(bullet.text);
+    expect(assertGrounded({ text: bullet.text, provenanceIds: bullet.provenanceIds }, quotes).ok).toBe(true);
+  });
+
+  it("re-cites a role when its title changes", () => {
+    const first = authorProfile({ manual: TYPED });
+    const promoted = {
+      ...TYPED,
+      roles: [{ ...TYPED.roles[0]!, title: "Senior Operations Manager" }],
+    };
+    const second = authorProfile({ manual: promoted, existing: first });
+    const role = second.roles[0]!;
+    const quotes = role.provenanceIds.map((id) => second.provenance.find((p) => p.id === id)?.quote ?? "");
+    expect(quotes.join(" ")).toContain("Senior Operations Manager");
+  });
+
   it("keeps prior citations when an unchanged role is re-saved", () => {
     const first = authorProfile({ manual: TYPED });
     const second = authorProfile({ manual: TYPED, existing: first });
