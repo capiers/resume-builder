@@ -98,8 +98,7 @@ const ROLE_NOUN =
   /\b(engineer|developer|manager|designer|analyst|consultant|scientist|architect|director|lead|head|intern|fellow|researcher|specialist|administrator|coordinator|officer|president|founder|partner|strategist|technician|associate|programmer|writer|editor|producer|advisor|lecturer|professor)\b/i;
 
 /** Contact lines, sentences and prose are never a role title or employer. */
-function isHeaderCandidate(line: string): boolean {
-  if (EMAIL_RE.test(line) || URL_RE.test(line) || PHONE_RE.test(line)) return false;
+function isHeaderCandidate(line: string): boolean {  if (EMAIL_RE.test(line) || URL_RE.test(line) || PHONE_RE.test(line)) return false;
   if (line.length > 90) return false;
   const trimmed = line.trim();
   const words = trimmed.split(/\s+/);
@@ -181,19 +180,27 @@ export function parseResume(input: ParseInput): ParsedResume {
   let listSection: string | null = null;
 
   /**
-   * True when a role header starts here, judged by a date range on the line itself or within
-   * the next two lines. The line must also read like a header — a bare list value ("Kafka")
-   * is not a role just because a role follows it.
+   * True when a role header starts here: the line must itself look like a title or employer
+   * AND a date range must appear on it or on the next line. Requiring both keeps a plain
+   * list value ("Kafka", "AWS Certified Solution Architect") from ending a skills section
+   * just because something date-like appears further down.
    */
   function looksLikeRoleStart(index: number): boolean {
-    const here = lines[index]?.text ?? "";
-    if (!here.trim() || here.trim().split(/\s+/).length < 2) return false;
+    const here = (lines[index]?.text ?? "").trim();
+    if (!here) return false;
     if (!isHeaderCandidate(here)) return false;
-    for (let next = index; next <= index + 2 && next < lines.length; next += 1) {
-      if (parseDateRange(lines[next]!.text)) return true;
-      if (isBulletLine(lines[next]!.text)) return false;
-    }
-    return false;
+    // A date on a line that also carries a title ("Staff Engineer, Northwind  Mar 2021") is the
+    // strongest signal. A line that is only a date is a date, not a role header.
+    const ownDate = parseDateRange(here);
+    if (ownDate && here.slice(0, ownDate.startIndex).trim().length > 2) return true;
+    // Otherwise the line must be a title/employer pair ("Staff Engineer, Northwind") whose
+    // date follows. A plain item such as "AWS Certified Solution Architect" is not a role
+    // just because a date appears beneath it.
+    const paired = /[,|]/.test(here) || /\sat\s|\s-\s/.test(here);
+    if (!paired) return false;
+    const next = lines[index + 1];
+    if (!next || isBulletLine(next.text)) return false;
+    return Boolean(parseDateRange(next.text));
   }
 
   /**
@@ -203,8 +210,12 @@ export function parseResume(input: ParseInput): ParsedResume {
    * the lines after it belong to it ("Technologies: AWS" then "Kafka" on the next line).
    */
   const inlineSections: string[] = [];
+  /**
+   * A label line with or without a value. "Technologies:" on its own opens a section whose
+   * items follow on the next lines, so the value is optional here.
+   */
   const KIND_LABEL =
-    /^(skills?|technical skills|core competencies|competencies|technologies|tools|education|experience|professional experience|work experience|projects?|certifications?|languages?|awards?|honou?rs?|achievements?|recognitions?|publications?|papers?|patents?|summary|profile)\s*[:–-]\s*(.+)$/i;
+    /^(skills?|technical skills|core competencies|competencies|technologies|tools|education|experience|professional experience|work experience|projects?|certifications?|languages?|awards?|honou?rs?|achievements?|recognitions?|publications?|papers?|patents?|summary|profile)\s*[:–-]\s*(.*)$/i;
   /** Labels whose values are lists rather than prose paragraphs. */
   const LIST_KINDS = new Set(["skills", "languages", "certifications", "projects", "awards", "publications"]);
   const INLINE_KIND: Record<string, string> = {
@@ -261,8 +272,8 @@ export function parseResume(input: ParseInput): ParsedResume {
     // on line 1 ("Name\nEXPERIENCE"), so only a non-heading line is skipped there.
     if (i === 0) continue;
     if (i === 1 && !detectSectionHeading(line.text) && !KIND_LABEL.test(line.text)) continue;
-    const inline = KIND_LABEL.exec(line.text);
-    if (inline?.[2]) {
+    const inline = KIND_LABEL.exec(line.text);    // An empty value is allowed here ("Skills:" with its items on following lines).
+    if (inline && inline[2] !== undefined) {
       const kind = inlineKind(inline[1]!);
       if (kind) {
         const value = inline[2]!.trim();
@@ -284,17 +295,19 @@ export function parseResume(input: ParseInput): ParsedResume {
     }
     if (listSection) {
       // A continuation line of the preceding list label ("Kafka" under "Technologies:").
-      // A line that begins a role ("Staff Engineer, Northwind" followed by a date) is not a
-      // list value, so the label closes and the role is read normally.
-      if (isBulletLine(line.text) || parseDateRange(line.text) || detectSectionHeading(line.text) || looksLikeRoleStart(i)) {
-        listSection = null;
-        currentSection = "experience";
-      } else if (sectionOf[i] === "header") {
+      // A line that begins a role ("Staff Engineer, Northwind" with its date) is not a list
+      // value, so the label closes and the role is read normally. A bare date stays a value,
+      // because in a list section it is item detail ("AWS Certified Solution Architect").
+      const valueLine = !detectSectionHeading(line.text) && !looksLikeRoleStart(i);
+      // A bare date inside a list is item detail ("AWS Certified Solution Architect" /
+      // "2020 - Present"), so it stays a value rather than opening an experience section.
+      if (valueLine && sectionOf[i] === "header") {
         inlineSections.push(`${listSection}\u0000${stripBulletPrefix(line.text)}`);
         sectionOf[i] = "inline";
-        continue;
       } else {
         listSection = null;
+        if (valueLine) continue;
+        currentSection = "experience";
       }
     }
     const heading = detectSectionHeading(line.text);
@@ -303,6 +316,8 @@ export function parseResume(input: ParseInput): ParsedResume {
       sections.push({ kind: heading.kind, label: heading.label, lineStart: i });
       skipUntilNextHeading = true;
       sectionOf[i] = "heading";
+      // A list heading ("SKILLS") also collects its items, so a later role is not swallowed.
+      if (LIST_KINDS.has(heading.kind)) listSection = heading.kind;
       continue;
     }
     if (skipUntilNextHeading) {
@@ -310,7 +325,12 @@ export function parseResume(input: ParseInput): ParsedResume {
     }
     // A list section (skills, languages) must not absorb a role that follows it. Without
     // this, "Technologies:" used as a heading swallowed the next role's title and dates.
-    if (LIST_KINDS.has(currentSection) && !isBulletLine(line.text) && looksLikeRoleStart(i)) {
+    if (
+      LIST_KINDS.has(currentSection) &&
+      !isBulletLine(line.text) &&
+      !parseDateRange(line.text) &&
+      looksLikeRoleStart(i)
+    ) {
       currentSection = "experience";
       listSection = null;
     }
@@ -360,7 +380,9 @@ export function parseResume(input: ParseInput): ParsedResume {
     Boolean(headlineLine) &&
     sectionOf[headlineLine!.index] === "header" &&
     !detectSectionHeading(headlineLine!.text) &&
-    !KIND_LABEL.test(headlineLine!.text);
+    !KIND_LABEL.test(headlineLine!.text) &&
+    // "Objective: …" is a stated goal, not the person's job headline.
+    !/^[A-Za-z][A-Za-z /-]{2,30}:\s/.test(headlineLine!.text);
   if (headlineIsText && !identity.headline) {
     const candidate = headlineLine!.text;
     if (!EMAIL_RE.test(candidate) && !URL_RE.test(candidate) && !PHONE_RE.test(candidate)) {
@@ -371,6 +393,23 @@ export function parseResume(input: ParseInput): ParsedResume {
     diagnostics.push("identity: no candidate name detected in the header - add it in the profile editor");
   }
 
+  // Any header line that contributed no identity field is content the user can see but the
+  // app would otherwise discard without a word (an address, a stated objective).
+  for (const line of headerLines) {
+    const text = line.text.trim();
+    if (!text || text === identity.name || text === identity.headline) continue;
+    if (
+      EMAIL_RE.test(text) ||
+      PHONE_RE.test(text) ||
+      new RegExp(URL_RE.source, "i").test(text) ||
+      text === identity.location
+    ) {
+      continue;
+    }
+    const shown = text.length > 90 ? `${text.slice(0, 87)}...` : text;
+    diagnostics.push(`header: line not used and needs checking - "${shown}"`);
+  }
+
   function sectionText(kind: string): string[] {
     return lines.filter((_, i) => sectionOf[i] === kind).map((l) => l.text);
   }
@@ -378,11 +417,22 @@ export function parseResume(input: ParseInput): ParsedResume {
   /**
    * Values from a one-line field ("Summary: …", "Education: …"). The raw line is marked
    * "inline" and excluded from section bodies, so each value must be read from here or it
-   * would be dropped entirely.
+   * would be dropped entirely. Lines collected under a list heading are already section
+   * body, so only explicitly inline values are read.
    */
   function inlineValue(kind: string): string[] {
     const prefix = `${kind}\u0000`;
     return inlineSections.filter((s) => s.startsWith(prefix)).map((s) => s.slice(prefix.length));
+  }
+
+  /**
+   * A list section's values, from exactly one place. Under a list heading the items are the
+   * section body; under a "Skills:" label they were captured separately. Reading both would
+   * list every item twice.
+   */
+  function sourced(kind: string): string[] {
+    const body = sectionText(kind);
+    return body.length > 0 ? body : inlineValue(kind);
   }
 
   const summaryLines = sectionText("summary").concat(inlineValue("summary"));
@@ -395,8 +445,29 @@ export function parseResume(input: ParseInput): ParsedResume {
   if (expIndices.length === 0) {
     diagnostics.push("experience: no experience section heading found; using date-bearing lines as role anchors");
   }
+  /**
+   * A date line inside a list section ("2020 - Present" under skills) is usually a list
+   * detail, not a role. It still anchors a role when a title-shaped line follows it, which is
+   * how an academic CV writes its research positions.
+   */
+  function dateStartsRole(i: number): boolean {
+    for (let next = i + 1; next <= i + 2 && next < lines.length; next += 1) {
+      const text = lines[next]!.text;
+      if (isBulletLine(text) || parseDateRange(text)) return false;
+      // The line after the date must name a role or an employer ("Postdoctoral Fellow, MIT").
+      // A bare skill item ("Kafka") does not make the date above it a role.
+      if (ROLE_NOUN.test(text) && text.trim().split(/\s+/).length >= 2) return true;
+    }
+    return false;
+  }
+
   const anchorIndices = (expIndices.length > 0 ? expIndices : lines.map((_, i) => i)).filter(
-    (i) => !isBulletLine(lines[i]!.text) && Boolean(parseDateRange(lines[i]!.text)),
+    (i) =>
+      !isBulletLine(lines[i]!.text) &&
+      Boolean(parseDateRange(lines[i]!.text)) &&
+      sectionOf[i] !== "inline" &&
+      sectionOf[i] !== "heading" &&
+      (!LIST_KINDS.has(sectionOf[i] ?? "") || dateStartsRole(i)),
   );
 
   anchorIndices.forEach((lineIndex, idx) => {
@@ -543,7 +614,7 @@ export function parseResume(input: ParseInput): ParsedResume {
   }
 
   // ---- skills ------------------------------------------------------------
-  const skillLines = sectionText("skills").concat(inlineValue("skills"));
+  const skillLines = sourced("skills");
   const skillRaw = skillLines.join(", ");
   const skills = Array.from(
     new Set(
@@ -557,7 +628,7 @@ export function parseResume(input: ParseInput): ParsedResume {
   for (const line of skillLines) addProvenance(line, 0.9);
 
   // ---- education ---------------------------------------------------------
-  const eduLines = sectionText("education").concat(inlineValue("education"));
+  const eduLines = sourced("education");
   const education: ParsedResume["education"] = [];
   for (let i = 0; i < eduLines.length; i += 1) {
     const line = eduLines[i]!;
@@ -588,8 +659,7 @@ export function parseResume(input: ParseInput): ParsedResume {
 
   const languages = Array.from(
     new Set(
-      sectionText("languages")
-        .concat(inlineValue("languages"))
+      sourced("languages")
         .join(", ")
         .split(/[,;|•·\n]/)
         .map((s) => stripBulletPrefix(s).trim())
@@ -600,7 +670,7 @@ export function parseResume(input: ParseInput): ParsedResume {
 
   /** Awards and publications are list sections that were previously parsed then discarded. */
   const listValues = (kind: string): string[] => {
-    const values = sectionText(kind).concat(inlineValue(kind)).map((l) => stripBulletPrefix(l).trim()).filter(Boolean);
+    const values = sourced(kind).map((l) => stripBulletPrefix(l).trim()).filter(Boolean);
     for (const value of values) addProvenance(value, 0.9);
     return values;
   };

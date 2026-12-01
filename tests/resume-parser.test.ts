@@ -382,4 +382,29 @@ Publications: Lovelace A. (2020). Event Sourcing at Scale.`);
     // The award must not be appended to the role's achievement list.
     expect(inline.roles[0]?.bullets).toHaveLength(1);
   });
+
+  it("reports a header line it could not use instead of dropping it", () => {
+    const parsed = parse(`Jordan Ellis
+Objective: seeking a staff role
+jordan@example.com
+
+EXPERIENCE
+Staff Engineer, Northwind
+Mar 2021 - Present
+- Led migration cutting p99 from 840ms to 210ms`);
+
+    expect(parsed.diagnostics.some((d) => d.includes("Objective: seeking a staff role"))).toBe(true);
+    // A stated objective is not the person's job headline.
+    expect(parsed.identity.headline).not.toContain("Objective");
+  });
+
+  it("does not fabricate a role from a date inside a skills list", () => {
+    const parsed = parse(`Jordan Ellis
+Skills:
+AWS Certified Solution Architect
+2020 - Present
+Kafka`);
+
+    expect(parsed.roles.map((r) => r.title)).not.toContain("Kafka");
+  });
 });
