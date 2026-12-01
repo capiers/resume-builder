@@ -14,6 +14,7 @@ import {
 } from "@/components/icons";
 import { EmptyState, PageHeader, ScoreDial } from "@/components/ui";
 import type { CritiqueReport } from "@/lib/schemas/critique";
+import { NeedsProfile, useProfileGate } from "@/components/needs-profile";
 
 const RUBRIC: Array<{ key: keyof CritiqueReport["scores"]; label: string; hint: string }> = [
   { key: "clarity", label: "Clarity", hint: "Can a recruiter tell what you do in 6 seconds?" },
@@ -47,6 +48,9 @@ function severityClass(severity: string): string {
 }
 
 export default function CritiquePage() {
+  // Read before any early return: a hook must run in the same order on every render.
+  const { hasProfile: profileChosen } = useProfileGate();
+
   const [report, setReport] = useState<CritiqueReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -137,6 +141,8 @@ export default function CritiquePage() {
   }
 
   const critical = report?.findings.filter((f) => f.severity === "critical").length ?? 0;
+
+  if (!profileChosen) return <NeedsProfile />;
 
   return (
     <>

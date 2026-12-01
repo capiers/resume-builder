@@ -5,18 +5,27 @@ import { useRouter } from "next/navigation";
 import { api } from "@/components/client";
 import { useProfile } from "@/components/profile-context";
 import { Tip } from "@/components/tip";
-import { IconArrowRight, IconCheckCircle, IconFile, IconInfo, IconPencil, IconSparkles, IconTarget } from "@/components/icons";
+import {
+  IconArrowRight,
+  IconCheckCircle,
+  IconFile,
+  IconInfo,
+  IconPencil,
+  IconPlus,
+  IconSparkles,
+  IconTarget,
+} from "@/components/icons";
 import { PageHeader } from "@/components/ui";
 
 /**
- * The guided start.
+ * The guided start, and the first thing a new person sees.
  *
- * Three honest paths, chosen by what the user actually has rather than by what the app prefers:
- * an existing resume, no resume at all, or nothing written down and a preference for being
- * asked questions. Each path leads somewhere that exists — none of these buttons is decoration.
+ * On a shared machine this is the screen that decides *who* you are before anything else
+ * happens: it lists the existing profiles so a returning user can pick theirs, and offers a
+ * create button so a new one can start immediately. Only once a profile is in hand does it
+ * offer the three ways to build a resume — an existing file, a form, or questions.
  *
- * The screen also shows where the user is up to, so returning mid-way makes clear what is
- * already done and what the next step is.
+ * There is no default profile, so with none chosen the screen never pretends otherwise.
  */
 
 type Path = "import" | "scratch" | "guided";
@@ -29,14 +38,34 @@ interface Snapshot {
   activeResumeId?: string;
 }
 
+interface ProfileRow {
+  id: string;
+  name: string;
+  color: string;
+  candidateName: string;
+  resumeCount: number;
+}
+
 export default function StartPage() {
   const router = useRouter();
-  const { profileId } = useProfile();
+  const { profileId, setProfile, ready } = useProfile();
   const [state, setState] = useState<Snapshot>({});
   const [loaded, setLoaded] = useState(false);
   const [chosen, setChosen] = useState<Path | null>(null);
+  const [profiles, setProfiles] = useState<ProfileRow[]>([]);
+  const [newName, setNewName] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    // The profile list is readable without a profile, and is what a new person needs first.
+    try {
+      const list = await api<{ ok: boolean; profiles: ProfileRow[] }>("/api/profiles");
+      setProfiles(list.profiles ?? []);
+    } catch {
+      setProfiles([]);
+    }
+
     // With no profile chosen there is no workspace to read. That is a normal first-run state,
     // not an error, so it resolves to an empty snapshot quietly.
     if (!profileId) {
@@ -58,10 +87,32 @@ export default function StartPage() {
     void load();
   }, [load, profileId]);
 
+  async function createProfile() {
+    const name = newName.trim();
+    if (!name) return;
+    setCreating(true);
+    setError(null);
+    try {
+      const data = await api<{ ok: boolean; profile: { id: string; name: string } }>("/api/profiles", {
+        method: "POST",
+        body: JSON.stringify({ name }),
+      });
+      setNewName("");
+      setProfile(data.profile.id);
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setCreating(false);
+    }
+  }
+
   const hasProfile = Boolean(state.profile);
   const hasResume = Boolean(state.resume);
   const hasJob = Boolean(state.job);
   const resumeCount = state.resumes?.length ?? 0;
+  const activeProfileName =
+    profiles.find((p) => p.id === profileId)?.name ?? state.profile?.identity?.name ?? "your profile";
 
   const paths: Array<{
     id: Path;
@@ -108,11 +159,13 @@ export default function StartPage() {
     <>
       <PageHeader
         step="Start"
-        title={hasProfile ? "What would you like to do next?" : "Create a resume"}
+        title={!profileId ? "Create a resume" : hasProfile ? "What would you like to do next?" : "Add a resume to this profile"}
         description={
-          hasProfile
-            ? "You already have a profile in this workspace. Pick up where you left off, or start a new resume for a different job."
-            : "Three ways to get started. Choose the one that matches what you have — you can switch later, and nothing is lost."
+          !profileId
+            ? "This app keeps each person's career history in their own profile. Tell us who you are below, then choose how to build your first resume."
+            : hasProfile
+              ? "You already have a profile here. Pick up where you left off, or start a new resume for a different job."
+              : "Three ways to get started. Choose the one that matches what you have — you can switch later, and nothing is lost."
         }
       />
 
@@ -132,36 +185,134 @@ export default function StartPage() {
         </div>
       )}
 
-      <div className="choice-grid">
-        {paths.map((path) => (
-          <Tip
-            key={path.id}
-            label={path.desc}
-            placement="bottom"
-          >
-            <button
-              type="button"
-              className="choice-card"
-              onClick={() => {
-                setChosen(path.id);
-                path.go();
-              }}
-              aria-label={`${path.title}. ${path.best}`}
-            >
-              <span className="choice-title">
-                {path.icon}
-                {path.title}
-              </span>
-              <span className="choice-desc">{path.desc}</span>
-              <span className="choice-best">{path.best}</span>
-              <span className="button secondary small" style={{ alignSelf: "flex-start", marginTop: 4, pointerEvents: "none" }}>
-                {chosen === path.id ? "Opening…" : path.cta}
-                <IconArrowRight size={13} />
-              </span>
+      {/* Who you are comes first. On a shared machine this is the screen that decides whose
+          data you are about to work on, so it is never skipped or assumed. */}
+      {ready && !profileId && (
+        <section className="card mb-16" aria-labelledby="choose-profile">
+          <div className="card-head">
+            <span className="card-title" id="choose-profile">
+              Who are you?
+            </span>
+          </div>
+          <div className="card-body">
+            <p className="hint mb-16">
+              Each person has their own profile, and nothing is shared between them. Pick yours below, or
+              create one — it takes a moment and needs only a name.
+            </p>
+
+            {error && (
+              <div className="alert bad mb-16" role="alert">
+                {error}
+              </div>
+            )}
+
+            {profiles.length > 0 && (
+              <div className="stack-tight mb-16">
+                {profiles.map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    className="profile-pick"
+                    onClick={() => setProfile(row.id)}
+                  >
+                    <span className={`profile-dot ${row.color}`} aria-hidden="true" />
+                    <span className="profile-pick-name">{row.name}</span>
+                    <span className="profile-meta">
+                      {row.candidateName || "Empty"} · {row.resumeCount} resume
+                      {row.resumeCount === 1 ? "" : "s"}
+                    </span>
+                    <IconArrowRight size={14} />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <label className="label" htmlFor="new-profile-name">
+              {profiles.length > 0 ? "Or create a new profile" : "Create your profile"}
+            </label>
+            <div className="row" style={{ gap: 8 }}>
+              <input
+                id="new-profile-name"
+                type="text"
+                value={newName}
+                placeholder="Your name"
+                autoComplete="name"
+                onChange={(event) => setNewName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void createProfile();
+                }}
+                style={{ maxWidth: 300 }}
+              />
+              <button
+                className="button primary"
+                onClick={() => void createProfile()}
+                disabled={!newName.trim() || creating}
+                title={!newName.trim() ? "Enter a name to create your profile" : undefined}
+              >
+                {creating ? <span className="spin" /> : <IconPlus size={15} />}
+                Create profile
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {profileId && (
+        <>
+          <div className="alert good mb-16" role="status">
+            <IconCheckCircle size={13} />
+            <span>
+              {hasProfile ? (
+                <>
+                  Working in <strong>{activeProfileName}</strong>
+                  {state.profile?.roles?.length
+                    ? ` — ${state.profile.roles.length} role${state.profile.roles.length === 1 ? "" : "s"}`
+                    : ""}
+                  {resumeCount > 0 ? `, ${resumeCount} resume${resumeCount === 1 ? "" : "s"}` : ""}.
+                </>
+              ) : (
+                <>
+                  Working in <strong>{activeProfileName}</strong>, which has no resume yet. Pick a path below to add
+                  one.
+                </>
+              )}
+            </span>
+            <button className="button ghost small" onClick={() => router.push("/profiles")}>
+              Switch profile
             </button>
-          </Tip>
-        ))}
-      </div>
+          </div>
+
+          <div className="choice-grid">
+            {paths.map((path) => (
+              <Tip key={path.id} label={path.desc} placement="bottom">
+                <button
+                  type="button"
+                  className="choice-card"
+                  onClick={() => {
+                    setChosen(path.id);
+                    path.go();
+                  }}
+                  aria-label={`${path.title}. ${path.best}`}
+                >
+                  <span className="choice-title">
+                    {path.icon}
+                    {path.title}
+                  </span>
+                  <span className="choice-desc">{path.desc}</span>
+                  <span className="choice-best">{path.best}</span>
+                  <span
+                    className="button secondary small"
+                    style={{ alignSelf: "flex-start", marginTop: 4, pointerEvents: "none" }}
+                  >
+                    {chosen === path.id ? "Opening…" : path.cta}
+                    <IconArrowRight size={13} />
+                  </span>
+                </button>
+              </Tip>
+            ))}
+          </div>
+        </>
+      )}
 
       {hasProfile && (
         <section className="card mt-16">
@@ -196,17 +347,12 @@ export default function StartPage() {
         </section>
       )}
 
-      {!hasProfile && loaded && (
+      {/* Only meaningful once a profile exists: the paths below are what needs a profile, so
+          saying "start from zero" before one is chosen would be misleading. */}
+      {hasProfile && loaded && (
         <div className="alert info mt-16">
-          <IconInfo size={13} /> Nothing has been imported yet, so all three paths start from zero. Whichever you pick,
-          your work is saved on this machine as you go.
-        </div>
-      )}
-
-      {loaded && !profileId && (
-        <div className="alert warn mt-16">
-          <IconInfo size={13} /> You have no profile yet. Any of the three paths above will create one for you as you
-          go, or you can <a href="/profiles">create a named profile</a> first.
+          <IconInfo size={13} /> This profile has no resume yet. Whichever path you pick, your work is saved on this
+          machine as you go.
         </div>
       )}
 

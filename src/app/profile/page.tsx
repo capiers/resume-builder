@@ -17,6 +17,7 @@ import {
 import { EmptyState, PageHeader } from "@/components/ui";
 import { rangeToLabel } from "@/lib/ingest/text";
 import type { CandidateProfile, InterviewAnswer, OpenQuestion } from "@/lib/schemas/profile";
+import { NeedsProfile, useProfileGate } from "@/components/needs-profile";
 
 interface InterviewResponse {
   ok: boolean;
@@ -59,6 +60,9 @@ const ANSWER_PLACEHOLDER: Record<OpenQuestion["kind"], string> = {
 };
 
 export default function ProfilePage() {
+  // Read before any early return: a hook must run in the same order on every render.
+  const { hasProfile: profileChosen } = useProfileGate();
+
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
   const [questions, setQuestions] = useState<OpenQuestion[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -183,6 +187,8 @@ export default function ProfilePage() {
     0,
   );
   const metricPct = bulletCount ? Math.round((withMetrics / bulletCount) * 100) : 0;
+
+  if (!profileChosen) return <NeedsProfile />;
 
   return (
     <>

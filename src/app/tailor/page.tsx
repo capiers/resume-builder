@@ -24,6 +24,7 @@ import { EmptyState, PageHeader } from "@/components/ui";
 import type { CoverageMatrix, JobPostingSpec } from "@/lib/schemas/job";
 import type { ProvenanceMapEntry, ResumeStyle, TailoredResume } from "@/lib/schemas/tailored";
 import { SECTION_TITLES, STYLE_LABELS } from "@/lib/schemas/tailored";
+import { NeedsProfile, useProfileGate } from "@/components/needs-profile";
 
 interface VerificationFinding {
   severity: "critical" | "high" | "medium";
@@ -58,6 +59,9 @@ const LENGTH_LABEL: Record<string, string> = {
 };
 
 export default function TailorPage() {
+  // Read before any early return: a hook must run in the same order on every render.
+  const { hasProfile: profileChosen } = useProfileGate();
+
   const [url, setUrl] = useState("");
   const [text, setText] = useState("");
   const [job, setJob] = useState<JobPostingSpec | null>(null);
@@ -288,6 +292,8 @@ export default function TailorPage() {
   const coverageSummary = coverage ?? result?.resume.coverage ?? null;
   const fitTone = (value: number) =>
     value >= 70 ? "var(--good)" : value >= 45 ? "var(--warn)" : "var(--bad)";
+
+  if (!profileChosen) return <NeedsProfile />;
 
   return (
     <>
