@@ -184,8 +184,7 @@ describe("blank profile interview", () => {
     expect(text).toMatch(/strongest with/i);
   });
 
-  it("understands a typed name answer", () => {
-    const blank = blankProfile();
+  it("understands a typed name answer", () => {    const blank = blankProfile();
     const { profile } = buildProfile({
       parsed: emptyParse,
       existing: blank,

@@ -147,6 +147,8 @@ export function buildProfile(input: {
     skills: input.parsed.roles.length === 0 ? base.skills : [...skillMap.values()],
     education: profileEducation(base, input.parsed, provLookup),
     certifications: mergeCertifications(base, input.parsed, provLookup),
+    // Languages survive a re-import and an interview-only merge alike.
+    languages: [...new Set([...base.languages, ...(input.parsed.languages ?? [])])],
     domainContext: base.domainContext,
     preferences: base.preferences,
     unverifiedClaims: base.unverifiedClaims,

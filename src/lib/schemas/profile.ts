@@ -140,6 +140,8 @@ export const CandidateProfileSchema = z.object({
   skills: z.array(SkillSchema).default([]),
   education: z.array(EducationSchema).default([]),
   certifications: z.array(CertificationSchema).default([]),
+  /** Languages and proficiency as written, e.g. "German (B2)". */
+  languages: z.array(z.string()).default([]),
   awards: z.array(z.string()).default([]),
   publications: z.array(z.string()).default([]),
   domainContext: z.array(z.string()).default([]),

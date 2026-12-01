@@ -321,4 +321,21 @@ English (native), German (B2), Spanish (A2)`);
 
     expect(parsed.languages).toEqual(["English (native)", "German (B2)", "Spanish (A2)"]);
   });
+
+  it("does not let a list label swallow the role that follows it", () => {    const parsed = parse(`Jordan Ellis
+jordan@example.com
+
+Experience
+Staff Engineer, Northwind
+Mar 2021 - Present
+- Led migration cutting p99 from 840ms to 210ms
+
+Technologies: Kafka, PostgreSQL
+Senior Engineer, Acme
+Jun 2017 - Feb 2021
+- Rebuilt fraud scoring`);
+
+    expect(parsed.skills).toEqual(["Kafka", "PostgreSQL"]);
+    expect(parsed.roles.map((r) => r.title)).toEqual(["Staff Engineer", "Senior Engineer"]);
+  });
 });

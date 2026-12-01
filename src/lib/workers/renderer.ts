@@ -92,6 +92,9 @@ export function renderMarkdown(resume: TailoredResume, options: { includeGaps?: 
     for (const pub of resume.extras.publications) out.push(`- ${pub}`);
     out.push("");
   }
+  if (resume.extras.languages.length) {
+    out.push("## Languages", "", resume.extras.languages.join(", "), "");
+  }
 
   if (options.includeGaps && resume.gaps.length) {
     out.push("## Coverage gaps (not included in the resume)", "");
