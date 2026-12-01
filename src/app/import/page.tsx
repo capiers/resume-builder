@@ -134,8 +134,9 @@ export default function ImportPage() {
             Step 1 of 4 &middot; Import
           </div>
           <p className="hint" style={{ maxWidth: "62ch" }}>
-            We split the document into roles and lines and keep a verbatim quote for every claim.
-            Nothing is summarised or invented at this stage.
+            Any layout is fine: PDF, Word, Markdown or pasted text, in English, German, French or
+            Spanish. We split the document into roles and lines and keep a verbatim quote for every
+            claim. Nothing is summarised or invented at this stage.
           </p>
         </div>
       </div>
