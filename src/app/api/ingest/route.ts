@@ -3,12 +3,36 @@ import { extractDocument, ParseError } from "@/lib/ingest/extract";
 import { parseResume } from "@/lib/workers/resume-parser";
 import { buildProfile } from "@/lib/workers/profile-builder";
 import { loadWorkspace, saveWorkspace, requireWorkspaceId } from "@/lib/store/workspace";
+import { listProfiles, upsertProfile } from "@/lib/store/profiles";
 import { PipelineRecorder } from "@/lib/pipeline/state";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const MAX_UPLOAD = 12 * 1024 * 1024;
+
+/**
+ * Whether two names plausibly belong to the same person.
+ *
+ * Deliberately forgiving: "Craig Pierson" and "Craig A. Pierson" are the same applicant, and a
+ * middle initial must not trigger a "different person" question. It only has to be strict enough
+ * to notice that Stacy Parr is not Craig Pierson, because writing her resume into his profile
+ * leaks one person's employment history into another's.
+ */
+function samePerson(a: string, b: string): boolean {
+  const tokens = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9\s'-]+/g, " ")
+      .split(/\s+/)
+      .filter((t) => t.length > 1);
+  const left = tokens(a);
+  const right = tokens(b);
+  if (left.length === 0 || right.length === 0) return true;
+  const overlap = left.filter((t) => right.includes(t));
+  // A shared surname (or any shared long token) is enough to be the same person.
+  return overlap.some((t) => t.length >= 3);
+}
 
 /** A filename the user can recognise in a profile list, when the resume has no name in it. */
 function suggestedNameFrom(sourceLabel: string, filename?: string): string {
@@ -69,6 +93,7 @@ export async function POST(request: Request): Promise<Response> {
         email: parsed.identity.email,
         phone: parsed.identity.phone,
       },
+      summary: parsed.summary,
       counts: {
         roles: parsed.roles.length,
         bullets: parsed.roles.reduce((n, r) => n + r.bullets.length, 0),
@@ -83,15 +108,53 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const previous = await loadWorkspace(workspaceId);
+    const savedName = previous.profile?.identity.name?.trim() ?? "";
+
+    /**
+     * Importing one person's resume into another person's profile is a data-integrity bug, not
+     * a merge. The document names who it belongs to, so a mismatch is returned as a question
+     * rather than being written over either person's history.
+     *
+     * The client answers with `intent`: "existing" merges into the named profile, "new" saves
+     * under the person the resume describes. Refusing to write until that is answered means no
+     * path through the app can quietly put Stacy's career into Craig's profile.
+     */
+    const intent = request.headers.get("x-import-intent");
+    if (intent !== "new" && intent !== "existing" && savedName && parsed.identity.name && !samePerson(savedName, parsed.identity.name)) {
+      return NextResponse.json({
+        ok: true,
+        needsProfile: false,
+        needsIdentityChoice: true,
+        existingProfile: { id: workspaceId, name: savedName },
+        detectedName: parsed.identity.name,
+        preview,
+        run: recorder.toRun(),
+      });
+    }
+
+    // The document wins on identity: importing Stacy's CV must not keep reporting Craig.
     const { profile, questions } = recorder.record(
       "profile_builder",
       "merged parse into the candidate profile and ranked clarifying questions",
-      () => buildProfile({ parsed, existing: previous.profile }),
+      () => buildProfile({ parsed, existing: previous.profile, identitySource: "import" }),
     );
 
     const state = { ...previous, profile, critique: undefined, resume: undefined, provenanceMap: undefined, activeResumeId: undefined };
     state.runs = [...previous.runs.slice(-19), recorder.toRun()];
     await saveWorkspace(workspaceId, state);
+
+    // Keep the profile list in step with the person the resume named, so the card in the
+    // sidebar is not left showing the name of whoever the profile used to be about.
+    if (intent === "new" || !savedName) {
+      const listed = await listProfiles();
+      const entry = listed.find((p) => p.id === workspaceId);
+      await upsertProfile({
+        id: workspaceId,
+        name: profile.identity.name || savedName || entry?.name || "Imported profile",
+        color: entry?.color ?? "indigo",
+        createdAt: entry?.createdAt,
+      }).catch(() => null);
+    }
 
     return NextResponse.json({
       ok: true,

@@ -84,3 +84,91 @@ it("saves into a profile when one is given", async () => {
   expect(body.profile.skills.map((s) => (typeof s === "string" ? s : s.name))).toContain("Kafka");
   expect(await fs.readdir(dir)).toContain("profile-abc.json");
 });
+
+/**
+ * Importing one person's resume into another person's profile must not merge them. This is the
+ * bug that put Stacy Parr's career inside a profile called Craig Pierson.
+ */
+async function seedProfile(profileId: string, name: string): Promise<void> {
+  const { buildProfile } = await import("@/lib/workers/profile-builder");
+  const { parseResume } = await import("@/lib/workers/resume-parser");
+  const { saveWorkspace } = await import("@/lib/store/workspace");
+  const parsed = parseResume({ text: `${name}\n${(name.split(" ")[0] ?? "").toLowerCase()}@home.test`, sourceLabel: "seed" });
+  const { profile } = buildProfile({ parsed });
+  await saveWorkspace(profileId, { profile: { ...profile, identity: { ...profile.identity, name } }, runs: [], resumes: [] });
+}
+
+function postAs(text: string, profileId: string, intent?: "new" | "existing"): Promise<Response> {
+  return ingest(
+    new Request("http://localhost/api/ingest", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-workspace-id": profileId,
+        ...(intent ? { "x-import-intent": intent } : {}),
+      },
+      body: JSON.stringify({ text }),
+    }),
+  );
+}
+
+it("asks before merging a resume that names a different person", async () => {
+  await seedProfile("profile-craig", "Craig Pierson");
+  const response = await postAs(RESUME, "profile-craig");
+  const body = (await response.json()) as {
+    needsIdentityChoice?: boolean;
+    existingProfile?: { name: string };
+    detectedName?: string;
+    profile?: unknown;
+  };
+
+  expect(body.needsIdentityChoice).toBe(true);
+  expect(body.existingProfile?.name).toBe("Craig Pierson");
+  expect(body.detectedName).toBe("Jordan Ellis");
+  // Nothing was written: the open profile still belongs to Craig.
+  const saved = JSON.parse(await fs.readFile(path.join(dir, "profile-craig.json"), "utf8")) as {
+    profile: { identity: { name: string }; roles: unknown[] };
+  };
+  expect(saved.profile.identity.name).toBe("Craig Pierson");
+  expect(saved.profile.roles).toEqual([]);
+});
+
+it("merges when the user says it is the same person", async () => {
+  await seedProfile("profile-craig", "Craig Pierson");
+  const body = (await (await postAs(RESUME, "profile-craig", "existing")).json()) as {
+    needsIdentityChoice?: boolean;
+    profile: { roles: Array<{ title: string }> };
+  };
+
+  expect(body.needsIdentityChoice).toBeUndefined();
+  expect(body.profile.roles[0]?.title).toBe("Staff Engineer");
+});
+
+it("saves under the resume's person when the user asks for a new profile", async () => {
+  await seedProfile("profile-craig", "Craig Pierson");
+  const body = (await (await postAs(RESUME, "profile-craig", "new")).json()) as {
+    profile: { identity: { name: string; email: string } };
+  };
+
+  expect(body.profile.identity.name).toBe("Jordan Ellis");
+  expect(body.profile.identity.email).toBe("jordan@example.com");
+});
+
+it("does not ask when the name matches, allowing a middle name or initial", async () => {
+  await seedProfile("profile-craig", "Craig Pierson");
+  const same = RESUME.replace("Jordan Ellis", "Craig A. Pierson");
+  const body = (await (await postAs(same, "profile-craig")).json()) as { needsIdentityChoice?: boolean };
+
+  expect(body.needsIdentityChoice).toBeUndefined();
+});
+
+it("names the profile after the resume when the profile had no name", async () => {
+  await seedProfile("profile-blank", "");
+  const body = (await (await postAs(RESUME, "profile-blank")).json()) as { profile: { identity: { name: string } } };
+  expect(body.profile.identity.name).toBe("Jordan Ellis");
+
+  const index = JSON.parse(await fs.readFile(path.join(dir, "profiles.json"), "utf8")) as {
+    profiles: Array<{ id: string; name: string }>;
+  };
+  expect(index.profiles.find((p) => p.id === "profile-blank")?.name).toBe("Jordan Ellis");
+});

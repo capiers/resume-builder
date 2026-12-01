@@ -35,6 +35,13 @@ interface IngestResponse {
   ok: boolean;
   /** True when the resume was read but nothing was saved, because there is no profile yet. */
   needsProfile?: boolean;
+  /**
+   * True when the resume names a different person to the profile it was imported into. Nothing
+   * is written until the user says which person it belongs to.
+   */
+  needsIdentityChoice?: boolean;
+  existingProfile?: { id: string; name: string };
+  detectedName?: string;
   profile?: CandidateProfile;
   questions?: OpenQuestion[];
   preview?: IngestPreview;
@@ -61,6 +68,8 @@ export default function ImportPage() {
   const [result, setResult] = useState<IngestResponse | null>(null);
   // Set when a resume was read but no profile exists yet: the app then offers to create one.
   const [pendingImport, setPendingImport] = useState<IngestResponse | null>(null);
+  // Set when the resume names someone other than the profile it was imported into.
+  const [identityChoice, setIdentityChoice] = useState<IngestResponse | null>(null);
   const [profileName, setProfileName] = useState("");
   const [creating, setCreating] = useState(false);
 
@@ -70,23 +79,28 @@ export default function ImportPage() {
     if (next) setText("");
   }
 
+  /** Post the current file or text to the ingest route, with the person question already answered. */
+  async function sendImport(intent?: "new" | "existing"): Promise<IngestResponse> {
+    const headers = intent ? { "x-import-intent": intent } : undefined;
+    if (file) {
+      const form = new FormData();
+      form.append("file", file);
+      return api<IngestResponse>("/api/ingest", { method: "POST", headers, body: form });
+    }
+    return api<IngestResponse>("/api/ingest", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({ text }),
+    });
+  }
+
   async function submit() {
     setBusy(true);
     setError(null);
     setResult(null);
+    setIdentityChoice(null);
     try {
-      let response: IngestResponse;
-      if (file) {
-        const form = new FormData();
-        form.append("file", file);
-        response = await api<IngestResponse>("/api/ingest", { method: "POST", body: form });
-      } else {
-        response = await api<IngestResponse>("/api/ingest", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ text }),
-        });
-      }
+      const response = await sendImport();
       setResult(response);
       // Read-only preview: the user is offered a profile instead of one being made silently.
       if (response.needsProfile) {
@@ -95,10 +109,48 @@ export default function ImportPage() {
         // editable because the detected name can be wrong.
         setProfileName((current) => current || response.preview?.suggestedName || "");
       }
+      // The resume belongs to someone else: ask before writing into either profile.
+      if (response.needsIdentityChoice) {
+        setIdentityChoice(response);
+        setProfileName(response.detectedName || "");
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  /**
+   * The resume names a different person to the open profile. "New profile" keeps both people's
+   * histories intact; "same person" is for a profile that was named by job title, or where the
+   * resume uses a preferred or married name.
+   */
+  async function answerIdentity(choice: "new" | "existing") {
+    setCreating(true);
+    setError(null);
+    try {
+      if (choice === "new") {
+        // The detected name is the new profile's name: it is the person the resume describes.
+        const name = profileName.trim() || identityChoice?.detectedName || "Imported profile";
+        const created = await api<{ ok: boolean; profile: { id: string; name: string } }>("/api/profiles", {
+          method: "POST",
+          body: JSON.stringify({ name }),
+        });
+        // Switching also writes the id to storage, and `workspaceHeader()` reads it from there,
+        // so the re-sent import lands in the new profile.
+        setProfile(created.profile.id);
+        setCurrentProfileId(created.profile.id);
+      }
+
+      const response = await sendImport(choice);
+      setResult(response);
+      setIdentityChoice(null);
+      setPendingImport(null);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setCreating(false);
     }
   }
 
@@ -123,18 +175,7 @@ export default function ImportPage() {
       setProfile(created.profile.id);
       setCurrentProfileId(created.profile.id);
 
-      let response: IngestResponse;
-      if (file) {
-        const form = new FormData();
-        form.append("file", file);
-        response = await api<IngestResponse>("/api/ingest", { method: "POST", body: form });
-      } else {
-        response = await api<IngestResponse>("/api/ingest", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ text }),
-        });
-      }
+      const response = await sendImport();
       setResult(response);
       setPendingImport(null);
     } catch (err) {
@@ -355,9 +396,49 @@ export default function ImportPage() {
 
             {view && (
               <>
+                {/* The resume names someone else. Nothing was written: this is the moment the
+                    app asks which person the file belongs to, instead of merging two histories. */}
+                {identityChoice && (
+                  <div className="alert warn" role="status">
+                    <strong>
+                      This resume is for {identityChoice.detectedName}, not{" "}
+                      {identityChoice.existingProfile?.name}.
+                    </strong>
+                    <p style={{ marginTop: 4 }}>
+                      Nothing has been saved yet. Put it under a profile for{" "}
+                      {identityChoice.detectedName}, or keep it in the profile that is open.
+                    </p>
+                    <div className="row mt-16" style={{ gap: 8, flexWrap: "wrap" }}>
+                      <input
+                        type="text"
+                        aria-label="Name for the new profile"
+                        value={profileName}
+                        placeholder="Profile name"
+                        onChange={(event) => setProfileName(event.target.value)}
+                        style={{ maxWidth: 280 }}
+                      />
+                      <button
+                        className="button primary"
+                        onClick={() => void answerIdentity("new")}
+                        disabled={!profileName.trim() || creating}
+                      >
+                        {creating ? <span className="spin" /> : <IconPlus size={15} />}
+                        Create a profile for {profileName.trim() || "this person"}
+                      </button>
+                      <button
+                        className="button ghost"
+                        onClick={() => void answerIdentity("existing")}
+                        disabled={creating}
+                      >
+                        Same person — add to {identityChoice.existingProfile?.name}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* No profile yet: reading worked, so offer to keep it rather than making one
                     silently. This is the moment the app asks. */}
-                {!view.saved && pendingImport && (
+                {!view.saved && pendingImport && !identityChoice && (
                   <div className="alert good" role="status">
                     <strong>
                       That imported cleanly — {view.roleCount} role{view.roleCount === 1 ? "" : "s"} found.
