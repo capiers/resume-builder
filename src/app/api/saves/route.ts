@@ -13,7 +13,7 @@ import {
   saveResume,
   type SavedFile,
 } from "@/lib/store/saves";
-import { loadWorkspace, saveWorkspace } from "@/lib/store/workspace";
+import { loadWorkspace, saveWorkspace, requireWorkspaceId, NO_PROFILE } from "@/lib/store/workspace";
 
 export const runtime = "nodejs";
 
@@ -28,7 +28,8 @@ const MAX_HISTORY = 200;
  * Nothing is uploaded, and the saved record holds only a path and a size.
  */
 export async function GET(request: Request): Promise<Response> {
-  const workspaceId = request.headers.get("x-workspace-id") ?? "default";
+  const workspaceId = requireWorkspaceId(request);
+  if (!workspaceId) return NextResponse.json(NO_PROFILE, { status: 400 });
   const state = await loadWorkspace(workspaceId);
   const preferences = SavePreferencesSchema.parse(state.savePreferences ?? DEFAULT_SAVE_PREFERENCES);
 
@@ -46,7 +47,8 @@ export async function GET(request: Request): Promise<Response> {
 
 /** Save the current resume. Body: { preferences?, company? }. */
 export async function POST(request: Request): Promise<Response> {
-  const workspaceId = request.headers.get("x-workspace-id") ?? "default";
+  const workspaceId = requireWorkspaceId(request);
+  if (!workspaceId) return NextResponse.json(NO_PROFILE, { status: 400 });
   const state = await loadWorkspace(workspaceId);
   if (!state.resume) {
     return NextResponse.json({ ok: false, error: "Build a resume before saving it." }, { status: 404 });
@@ -99,7 +101,8 @@ export async function POST(request: Request): Promise<Response> {
  * arbitrary path on the machine.
  */
 export async function PUT(request: Request): Promise<Response> {
-  const workspaceId = request.headers.get("x-workspace-id") ?? "default";
+  const workspaceId = requireWorkspaceId(request);
+  if (!workspaceId) return NextResponse.json(NO_PROFILE, { status: 400 });
   const state = await loadWorkspace(workspaceId);
   const saved: SavedFile[] = state.savedFiles ?? [];
 

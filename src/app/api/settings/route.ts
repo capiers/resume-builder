@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { availableProviders, keysPath, maskKey, resolveKey, redact } from "@/lib/ai/keys";
 import { modelFor, modelMap, DEFAULT_MODEL, DEFAULT_PROVIDER } from "@/lib/ai/models";
 import { estimateCost } from "@/lib/ai/models";
-import { loadWorkspace } from "@/lib/store/workspace";
+import { loadWorkspace, requireWorkspaceId, NO_PROFILE } from "@/lib/store/workspace";
 
 export const runtime = "nodejs";
 
@@ -11,7 +11,8 @@ export const runtime = "nodejs";
  * model each stage will use, but never a full secret and never the file's contents.
  */
 export async function GET(request: Request): Promise<Response> {
-  const workspaceId = request.headers.get("x-workspace-id") ?? "default";
+  const workspaceId = requireWorkspaceId(request);
+  if (!workspaceId) return NextResponse.json(NO_PROFILE, { status: 400 });
   const providers = await availableProviders();
 
   let openRouterHint: string | undefined;

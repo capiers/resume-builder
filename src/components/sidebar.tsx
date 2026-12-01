@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/components/client";
-import { useProfile } from "@/components/profile-context";
+import { currentProfileId, useProfile } from "@/components/profile-context";
 import { IconLock, IconShield } from "@/components/icons";
 import type { CandidateProfile } from "@/lib/schemas/profile";
 import type { JobPostingSpec } from "@/lib/schemas/job";
@@ -31,12 +31,8 @@ export function Sidebar() {
   const { profileId, setProfile } = useProfile();
 
   const load = useCallback(async () => {
-    try {
-      const data = await api<{ ok: boolean; state: WorkspaceSnapshot }>("/api/workspace");
-      setState(data.state ?? {});
-    } catch {
-      // The sidebar is decorative when the workspace cannot be read; pages report the error.
-    }
+    // Read the profile list first: without a chosen profile the workspace call is refused, and
+    // the list is what tells us which profile to choose.
     try {
       const list = await api<{
         ok: boolean;
@@ -45,14 +41,28 @@ export function Sidebar() {
       const rows = list.profiles ?? [];
       setProfiles(rows);
 
-      // If the remembered profile no longer exists — deleted here or in another window — adopt
-      // the first available one. Otherwise the sidebar keeps announcing a profile that is gone
-      // and nothing is active.
+      // Pick a profile only if none is chosen or the chosen one is gone. Never invent one:
+      // with no profiles at all, `profileId` stays null and the app asks you to make one.
       if (rows.length > 0 && !rows.some((p) => p.id === profileId)) {
         setProfile(rows[0]!.id);
+      } else if (rows.length === 0 && profileId) {
+        setProfile(null);
       }
     } catch {
       // A profile list is optional chrome; the workspace itself still loads.
+    }
+
+    if (!currentProfileId()) {
+      // Nothing chosen yet, so there is no workspace to read. Keep the nav empty rather than
+      // showing stale tick marks from a profile that is no longer active.
+      setState({});
+      return;
+    }
+    try {
+      const data = await api<{ ok: boolean; state: WorkspaceSnapshot }>("/api/workspace");
+      setState(data.state ?? {});
+    } catch {
+      // The sidebar is decorative when the workspace cannot be read; pages report the error.
     }
   }, [profileId, setProfile]);
 
@@ -61,7 +71,8 @@ export function Sidebar() {
   }, [load, pathname, profileId]);
 
   const active = profiles.find((p) => p.id === profileId);
-  const activeName = active?.name ?? "Default profile";
+  // No profile chosen is a real state, not a default one, so it is labelled as such.
+  const activeName = active?.name ?? (profiles.length === 0 ? "No profile yet" : "Choose a profile");
 
   return (
     <aside className="sidebar">

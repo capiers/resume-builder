@@ -3,7 +3,7 @@ import { InterviewAnswerSchema, type InterviewAnswer } from "@/lib/schemas/profi
 import { buildProfile, nextQuestionBatch } from "@/lib/workers/profile-builder";
 import { questionWithModel } from "@/lib/workers/ai-questioner";
 import { blankProfile } from "@/lib/workers/profile-author";
-import { loadWorkspace, saveWorkspace } from "@/lib/store/workspace";
+import { loadWorkspace, saveWorkspace, requireWorkspaceId, NO_PROFILE } from "@/lib/store/workspace";
 import { PipelineRecorder } from "@/lib/pipeline/state";
 import { aiErrorResponse } from "@/lib/api/ai-errors";
 import { modelFor } from "@/lib/ai/models";
@@ -40,7 +40,8 @@ function emptyParsed(): ParsedResume {
  * says which produced the batch. Nothing silently degrades.
  */
 export async function GET(request: Request): Promise<Response> {
-  const workspaceId = request.headers.get("x-workspace-id") ?? "default";
+  const workspaceId = requireWorkspaceId(request);
+  if (!workspaceId) return NextResponse.json(NO_PROFILE, { status: 400 });
   const url = new URL(request.url);
   const deterministic = url.searchParams.get("deterministic") === "1";
   const state = await loadWorkspace(workspaceId);
@@ -75,7 +76,8 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const workspaceId = request.headers.get("x-workspace-id") ?? "default";
+  const workspaceId = requireWorkspaceId(request);
+  if (!workspaceId) return NextResponse.json(NO_PROFILE, { status: 400 });
   try {
     const body = (await request.json()) as { answers?: unknown };
     const answers: InterviewAnswer[] = Array.isArray(body.answers)

@@ -21,6 +21,29 @@ export function workspacePath(workspaceId: string): string {
   return path.join(dataDir(), `${safe}.json`);
 }
 
+/**
+ * The profile a request is for.
+ *
+ * There is no implicit default profile: every request names the profile it acts on, and a
+ * request without one is refused rather than quietly writing into a shared workspace. That is
+ * what makes "which profile" an explicit choice in the app instead of something inferred from
+ * a missing header — and it means a stray request can never land in someone else's data.
+ */
+export function requireWorkspaceId(request: Request): string | null {
+  const header = request.headers.get("x-workspace-id")?.trim() ?? "";
+  if (!header) return null;
+  // The id becomes a filename, so refuse anything that would not survive that safely.
+  const safe = header.replace(/[^a-zA-Z0-9_-]/g, "");
+  return safe && safe === header ? safe : null;
+}
+
+/** The message every route returns when the profile was not specified. */
+export const NO_PROFILE = {
+  ok: false,
+  error: "No profile was specified.",
+  hint: "Create or open a profile first — the app sends one with every request.",
+} as const;
+
 export async function loadWorkspace(workspaceId: string): Promise<WorkspaceState> {
   try {
     const raw = await fs.readFile(workspacePath(workspaceId), "utf8");

@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { deleteWorkspace, loadWorkspace, redactContact } from "@/lib/store/workspace";
+import { deleteWorkspace, loadWorkspace, redactContact, requireWorkspaceId, NO_PROFILE } from "@/lib/store/workspace";
 
 export const runtime = "nodejs";
 
 export async function GET(request: Request): Promise<Response> {
-  const workspaceId = request.headers.get("x-workspace-id") ?? "default";
+  const workspaceId = requireWorkspaceId(request);
+  if (!workspaceId) return NextResponse.json(NO_PROFILE, { status: 400 });
   const state = await loadWorkspace(workspaceId);
   return NextResponse.json({
     ok: true,
@@ -22,7 +23,8 @@ export async function GET(request: Request): Promise<Response> {
  * so nothing is silently lost and the user decides when to share a redacted view.
  */
 export async function POST(request: Request): Promise<Response> {
-  const workspaceId = request.headers.get("x-workspace-id") ?? "default";
+  const workspaceId = requireWorkspaceId(request);
+  if (!workspaceId) return NextResponse.json(NO_PROFILE, { status: 400 });
   const body = (await request.json().catch(() => ({}))) as { redact?: boolean };
   const state = await loadWorkspace(workspaceId);
   if (body.redact) {
@@ -32,7 +34,8 @@ export async function POST(request: Request): Promise<Response> {
 }
 
 export async function DELETE(request: Request): Promise<Response> {
-  const workspaceId = request.headers.get("x-workspace-id") ?? "default";
+  const workspaceId = requireWorkspaceId(request);
+  if (!workspaceId) return NextResponse.json(NO_PROFILE, { status: 400 });
   await deleteWorkspace(workspaceId);
   return NextResponse.json({ ok: true });
 }

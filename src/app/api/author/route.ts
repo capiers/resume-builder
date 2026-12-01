@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { authorProfile, ManualProfileInputSchema } from "@/lib/workers/profile-author";
 import { nextQuestionBatch } from "@/lib/workers/profile-builder";
-import { loadWorkspace, saveWorkspace } from "@/lib/store/workspace";
+import { loadWorkspace, saveWorkspace, requireWorkspaceId, NO_PROFILE } from "@/lib/store/workspace";
 import { PipelineRecorder } from "@/lib/pipeline/state";
 
 export const runtime = "nodejs";
@@ -12,7 +12,8 @@ export const runtime = "nodejs";
  * from-scratch path, where the candidate has no document to upload.
  */
 export async function POST(request: Request): Promise<Response> {
-  const workspaceId = request.headers.get("x-workspace-id") ?? "default";
+  const workspaceId = requireWorkspaceId(request);
+  if (!workspaceId) return NextResponse.json(NO_PROFILE, { status: 400 });
   try {
     const body = (await request.json()) as { manual?: unknown };
     const manual = ManualProfileInputSchema.parse(body.manual ?? {});

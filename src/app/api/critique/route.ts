@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { critiqueResume } from "@/lib/workers/resume-critic";
 import { critiqueResumeWithModel } from "@/lib/workers/ai-critic";
-import { loadWorkspace, saveWorkspace } from "@/lib/store/workspace";
+import { loadWorkspace, saveWorkspace, requireWorkspaceId, NO_PROFILE } from "@/lib/store/workspace";
 import { PipelineRecorder } from "@/lib/pipeline/state";
 import { aiErrorResponse } from "@/lib/api/ai-errors";
 import { modelFor } from "@/lib/ai/models";
@@ -10,7 +10,8 @@ export const runtime = "nodejs";
 export const maxDuration = 120;
 
 export async function POST(request: Request): Promise<Response> {
-  const workspaceId = request.headers.get("x-workspace-id") ?? "default";
+  const workspaceId = requireWorkspaceId(request);
+  if (!workspaceId) return NextResponse.json(NO_PROFILE, { status: 400 });
   const state = await loadWorkspace(workspaceId);
   if (!state.profile) {
     return NextResponse.json({ ok: false, error: "No profile yet. Import a resume first." }, { status: 404 });
