@@ -38,8 +38,11 @@ export interface RenderPlan {
   headline: string;
   contact: string[];
   blocks: Block[];
-  /** Sections that hold content but are not in the order, so the UI can offer them back. */
-  hidden: ResumeSectionKey[];
+  /**
+   * Sections that hold content but are not in the order, so the UI can offer them back.
+   * Standard sections appear by key; custom sections by `custom:<id>`.
+   */
+  hidden: string[];
 }
 
 const INLINE_SECTIONS: ResumeSectionKey[] = ["education", "languages"];
@@ -162,13 +165,21 @@ export function planResume(resume: TailoredResume): RenderPlan {
   }
 
   // A section the user removed from the order, or one that arrived after the order was
-  // saved, must not vanish without a word: report it so the editor can offer it back.
-  const hidden = (Object.keys(SECTION_TITLES) as ResumeSectionKey[]).filter((key) => {
-    if (order.includes(key)) return false;
-    if (key === "summary") return Boolean(resume.summary.text.trim());
-    if (key === "experience") return resume.roles.length > 0;
-    return itemsFor(resume, key).some((i) => i.trim());
-  });
+  // saved, must not vanish without a word: report it so the editor can offer it back. Custom
+  // sections are titleless in the enum, so they are checked by their own id here too.
+  const hiddenCustom = custom.filter(
+    (section) => section.items.some((i) => i.trim()) && !order.some((entry) => entry === `custom:${section.id}` || entry === section.id),
+  );
+  const hidden = [
+    ...(Object.keys(SECTION_TITLES) as ResumeSectionKey[]).filter((key) => {
+      if (order.includes(key)) return false;
+      if (key === "summary") return Boolean(resume.summary.text.trim());
+      if (key === "experience") return resume.roles.length > 0;
+      return itemsFor(resume, key).some((i) => i.trim());
+    }),
+    // Reported by the key the layout uses, so the caller can put it back.
+    ...hiddenCustom.map((section) => `custom:${section.id}`),
+  ];
 
   return {
     name: resume.identity.name,
@@ -191,6 +202,6 @@ export function availableSections(resume: TailoredResume): ResumeSectionKey[] {
 }
 
 /** Sections with content that are currently NOT printed, so they can be restored. */
-export function hiddenSections(resume: TailoredResume): ResumeSectionKey[] {
-  return availableSections(resume).filter((key) => !(resume.sectionOrder ?? []).includes(key));
+export function hiddenSections(resume: TailoredResume): string[] {
+  return planResume(resume).hidden;
 }

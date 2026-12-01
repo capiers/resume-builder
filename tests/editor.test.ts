@@ -460,8 +460,7 @@ describe("editor layout and design", () => {
     expect(md.indexOf("## Summary")).toBeLessThan(md.indexOf("## Experience"));
   });
 
-  it("prints every section that has content, so none can be silently skipped", () => {
-    const { resume, provenanceMap } = build();
+  it("prints every section that has content, so none can be silently skipped", () => {    const { resume, provenanceMap } = build();
     const draft = draftFromResume(resume);
     // Populate every section the editor can edit.
     draft.certifications = ["AWS Solutions Architect (2022)"];
@@ -492,5 +491,28 @@ describe("editor layout and design", () => {
     }
     expect(md).toContain("AWS Solutions Architect (2022)");
     expect(md).toContain("German (B2)");
+  });
+
+  it("reports a hidden custom section so it can be brought back", () => {
+    const { resume, provenanceMap } = build();
+    const added = draftFromResume(resume);
+    added.customSections = [{ id: "spk", title: "Speaking", items: ["QCon 2023"] }];
+    added.sectionOrder = [...added.sectionOrder, "spk"];
+    const withSection = applyResumeEdits({ resume, provenanceMap, edit: added });
+    expect(renderMarkdown(withSection.resume)).toContain("## Speaking");
+    expect(hiddenSections(withSection.resume)).toHaveLength(0);
+
+    // Hiding it keeps the content but must report it, not quietly drop the section.
+    const hiddenDraft = draftFromResume(withSection.resume);
+    hiddenDraft.sectionOrder = hiddenDraft.sectionOrder.filter((entry) => entry !== "spk");
+    const hidden = applyResumeEdits({
+      resume: withSection.resume,
+      provenanceMap: withSection.provenanceMap,
+      edit: hiddenDraft,
+    });
+
+    expect(renderMarkdown(hidden.resume)).not.toContain("## Speaking");
+    expect(hidden.resume.customSections).toHaveLength(1);
+    expect(hiddenSections(hidden.resume)).toContain("custom:spk");
   });
 });
