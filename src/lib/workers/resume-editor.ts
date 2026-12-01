@@ -455,11 +455,16 @@ export function applyResumeEdits(input: {
     for (const bullet of role.bullets) liveIds.add(bullet.id);
   }
   // Section-level records are keyed by the section, not a line, so they are kept as a
-  // group: one exists only because the user changed that section in this edit.
-  const sectionIds = new Set(userSectionEntries.map((entry) => entry.lineId));
+  // group. A record from an earlier save must survive a later edit that touches a different
+  // section, or the audit trail would lose the quote for wording the user really did write.
+  // This edit's own records replace any older record for the same section.
+  const currentSectionIds = new Set(userSectionEntries.map((entry) => entry.lineId));
   const prunedMap = map
-    .filter((entry) => liveIds.has(entry.lineId) && !sectionIds.has(entry.lineId))
-    .concat(userSectionEntries);
+    .filter(
+      (entry) =>
+        (liveIds.has(entry.lineId) || entry.lineId.startsWith("section:")) && !currentSectionIds.has(entry.lineId),
+    )
+    .concat(userSectionEntries);
 
   if (changed > 0) {
     resume.notes = [

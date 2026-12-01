@@ -138,6 +138,10 @@ export function styleWithOverrides(
     spaceBeforeSection: round(base.spaceBeforeSection * densityFactor),
     spaceAfterSection: round(base.spaceAfterSection * densityFactor),
     lineGap: Math.round(base.lineGap * densityFactor),
+    // A colour the user picked must actually appear in the file. Without this the accent
+    // only affected templates that already colour their headings, so the preview showed
+    // colour while Classic, Executive and Compact exported in plain ink.
+    accentHeadings: overrides.accent ? true : base.accentHeadings,
   };
 }
 

@@ -444,8 +444,7 @@ describe("editor layout and design", () => {
     expect(renderMarkdown(result.resume)).not.toContain("## Speaking");
   });
 
-  it("still prints a resume saved before the editor had sections", () => {
-    const { resume } = build();
+  it("still prints a resume saved before the editor had sections", () => {    const { resume } = build();
     // Simulate data written by an older version: no order, no custom sections.
     const legacy = { ...resume } as Record<string, unknown>;
     delete legacy.sectionOrder;
@@ -459,5 +458,39 @@ describe("editor layout and design", () => {
     expect(md).toContain("## Experience");
     // The standard order, exactly as the fixed renderer used to produce.
     expect(md.indexOf("## Summary")).toBeLessThan(md.indexOf("## Experience"));
+  });
+
+  it("prints every section that has content, so none can be silently skipped", () => {
+    const { resume, provenanceMap } = build();
+    const draft = draftFromResume(resume);
+    // Populate every section the editor can edit.
+    draft.certifications = ["AWS Solutions Architect (2022)"];
+    draft.education = ["BSc Computer Science, University of Washington, 2014"];
+    draft.extras = {
+      projects: ["Ledger Kit - an open-source double-entry library"],
+      awards: ["Engineer of the Year 2023"],
+      publications: ["Lovelace A. (2020). Event Sourcing at Scale. VLDB."],
+      languages: ["English", "German (B2)"],
+    };
+    const result = applyResumeEdits({ resume, provenanceMap, edit: draft });
+    const md = renderMarkdown(result.resume);
+
+    // Regression guard: certifications were once stored, ordered, and never printed.
+    const expected: Array<[string, string]> = [
+      ["## Summary", "Summary"],
+      ["## Skills", "Skills"],
+      ["## Experience", "Experience"],
+      ["## Education", "Education"],
+      ["## Certifications", "Certifications"],
+      ["## Projects", "Projects"],
+      ["## Awards", "Awards"],
+      ["## Publications", "Publications"],
+      ["## Languages", "Languages"],
+    ];
+    for (const [heading, name] of expected) {
+      expect(md, `${name} must print`).toContain(heading);
+    }
+    expect(md).toContain("AWS Solutions Architect (2022)");
+    expect(md).toContain("German (B2)");
   });
 });
