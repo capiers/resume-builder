@@ -181,21 +181,41 @@ export function ResumeEditor({
             ["layout", "Sections & order"],
             ["design", "Design"],
           ] as const
-        ).map(([key, label]) => (
+        ).map(([key, label], index, all) => (
           <button
             key={key}
+            id={`editor-tab-${key}`}
             type="button"
             role="tab"
             aria-selected={tab === key}
+            aria-controls="editor-panel"
+            tabIndex={tab === key ? 0 : -1}
             className={`tab ${tab === key ? "active" : ""}`}
             onClick={() => setTab(key)}
+            onKeyDown={(event) => {
+              // Roving focus, matching the pattern used by the document tabs.
+              const next =
+                event.key === "ArrowRight"
+                  ? all[(index + 1) % all.length]![0]
+                  : event.key === "ArrowLeft"
+                    ? all[(index - 1 + all.length) % all.length]![0]
+                    : event.key === "Home"
+                      ? all[0]![0]
+                      : event.key === "End"
+                        ? all[all.length - 1]![0]
+                        : undefined;
+              if (!next) return;
+              event.preventDefault();
+              setTab(next);
+              document.getElementById(`editor-tab-${next}`)?.focus();
+            }}
           >
             {label}
           </button>
         ))}
       </div>
 
-      <div className="editor-body">
+      <div className="editor-body" id="editor-panel" role="tabpanel" aria-labelledby={`editor-tab-${tab}`} tabIndex={0}>
         {tab === "content" && (
           <div className="stack">
             <section className="card">

@@ -43,7 +43,6 @@ export interface RenderPlan {
 }
 
 const INLINE_SECTIONS: ResumeSectionKey[] = ["education", "languages"];
-const EXTRA_SECTIONS: ResumeSectionKey[] = ["projects", "awards", "publications"];
 
 function itemsFor(resume: TailoredResume, key: ResumeSectionKey): string[] {
   switch (key) {
@@ -150,15 +149,16 @@ export function planResume(resume: TailoredResume): RenderPlan {
       continue;
     }
 
-    if (EXTRA_SECTIONS.includes(key) || INLINE_SECTIONS.includes(key)) {
-      const items = itemsFor(resume, key).filter((i) => i.trim());
-      if (!items.length) continue;
-      blocks.push(
-        INLINE_SECTIONS.includes(key)
-          ? { kind: "inline", key, title: sectionTitle(resume, key), items }
-          : { kind: "bullets", key, title: sectionTitle(resume, key), items },
-      );
-    }
+    // Every remaining section is list-shaped. Reading them through one branch means a section
+    // added to the schema cannot be silently skipped here — which is how certifications went
+    // missing after the editor made them editable.
+    const items = itemsFor(resume, key).filter((i) => i.trim());
+    if (!items.length) continue;
+    blocks.push(
+      INLINE_SECTIONS.includes(key)
+        ? { kind: "inline", key, title: sectionTitle(resume, key), items }
+        : { kind: "bullets", key, title: sectionTitle(resume, key), items },
+    );
   }
 
   // A section the user removed from the order, or one that arrived after the order was

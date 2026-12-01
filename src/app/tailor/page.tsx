@@ -18,10 +18,11 @@ import {
 import { ResumeDocument } from "@/components/resume-document";
 import { ResumeEditor } from "@/components/resume-editor";
 import { draftFromResume, type ResumeEditDraft } from "@/lib/workers/resume-editor";
+import { hiddenSections } from "@/lib/workers/render-plan";
 import { EmptyState, PageHeader } from "@/components/ui";
 import type { CoverageMatrix, JobPostingSpec } from "@/lib/schemas/job";
 import type { ProvenanceMapEntry, ResumeStyle, TailoredResume } from "@/lib/schemas/tailored";
-import { STYLE_LABELS } from "@/lib/schemas/tailored";
+import { SECTION_TITLES, STYLE_LABELS } from "@/lib/schemas/tailored";
 
 interface VerificationFinding {
   severity: "critical" | "high" | "medium";
@@ -727,6 +728,36 @@ export default function TailorPage() {
                   {editNotice && (
                     <div className="alert good mb-16" role="status">
                       {editNotice}
+                    </div>
+                  )}
+                  {/* A hidden section keeps its content but is not printed, so say which ones
+                      are not in the document rather than letting them vanish from the export. */}
+                  {!editing && result.resume.sectionOrder && hiddenSections(result.resume).length > 0 && (
+                    <div className="alert warn mb-16" role="status">
+                      <strong>
+                        {hiddenSections(result.resume).length} section
+                        {hiddenSections(result.resume).length === 1 ? " is" : "s are"} hidden from the document
+                      </strong>
+                      <p style={{ marginTop: 4 }}>
+                        {hiddenSections(result.resume)
+                          .map((key) => SECTION_TITLES[key])
+                          .join(", ")}{" "}
+                        kept, but not printed.{" "}
+                        <button
+                          className="button ghost small"
+                          style={{ padding: "1px 4px" }}
+                          onClick={() => {
+                            if (!result) return;
+                            const draft = draftFromResume(result.resume);
+                            draft.sectionOrder = [...draft.sectionOrder, ...hiddenSections(result.resume)];
+                            setDraft(draft);
+                            setEditing(true);
+                            setTab("preview");
+                          }}
+                        >
+                          Add them back
+                        </button>
+                      </p>
                     </div>
                   )}
 
