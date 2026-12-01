@@ -68,6 +68,13 @@ export async function GET(): Promise<Response> {
         candidateName: state.profile?.identity.name ?? "",
         resumeCount: resumes.length,
         resumes,
+        // What the profile still lacks, so the card can say what is unfinished rather than
+        // leaving the user to guess why there is nothing to tailor.
+        missing: [
+          (state.profile?.roles?.length ?? 0) === 0 ? "work history" : null,
+          (state.profile?.skills?.length ?? 0) === 0 ? "skills" : null,
+          !state.profile?.summary?.trim() ? "summary" : null,
+        ].filter(Boolean) as string[],
       };
     }),
   );
