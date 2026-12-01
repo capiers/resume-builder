@@ -7,7 +7,8 @@ const compat = new FlatCompat({ baseDirectory: dirname(fileURLToPath(import.meta
 const config = [
   ...compat.extends("next/core-web-vitals", "next/typescript"),
   {
-    ignores: [".next/**", "node_modules/**", "coverage/**"],
+    // mcp/server.mjs is a generated bundle; linting 6MB of bundled output exhausts the parser.
+    ignores: [".next/**", "node_modules/**", "coverage/**", "mcp/**"],
   },
   {
     rules: {

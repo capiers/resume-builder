@@ -11,9 +11,12 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "verify": "npm run typecheck && npm run lint && npm run test && npm run build"
+    "build:mcp": "node scripts/build-mcp.mjs",
+    "mcp:smoke": "node scripts/mcp-flow.mjs",
+    "verify": "npm run typecheck && npm run lint && npm run test && npm run build && npm run build:mcp"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "docx": "^9.5.1",
     "geist": "^1.9.2",
     "mammoth": "^1.11.0",
@@ -29,6 +32,7 @@
     "@types/node": "^24.10.0",
     "@types/react": "^19.1.9",
     "@types/react-dom": "^19.1.7",
+    "esbuild": "^0.28.2",
     "eslint": "^9.35.0",
     "eslint-config-next": "^15.5.4",
     "typescript": "^5.9.2",
