@@ -14,7 +14,8 @@
     "test:watch": "vitest",
     "build:mcp": "node scripts/build-mcp.mjs",
     "mcp:smoke": "node scripts/mcp-flow.mjs",
-    "verify": "npm run typecheck && npm run lint && npm run test && npm run build && npm run build:mcp"
+    "verify": "npm run typecheck && npm run lint && npm run test && npm run build && npm run build:mcp",
+    "doctor": "node scripts/doctor.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
