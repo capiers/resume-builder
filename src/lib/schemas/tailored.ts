@@ -9,6 +9,12 @@ export const TailoredBulletSchema = z.object({
   provenanceIds: z.array(z.string()).min(1),
   /** job requirement ids this bullet is tuned toward */
   requirementIds: z.array(z.string()).default([]),
+  /**
+   * True when the user rewrote this line themselves. Their wording then carries a
+   * `user_answer` provenance record, so the line still traces to a statement they made
+   * rather than to the model.
+   */
+  edited: z.boolean().default(false),
 });
 export type TailoredBullet = z.infer<typeof TailoredBulletSchema>;
 
@@ -20,6 +26,9 @@ export const TailoredRoleSchema = z.object({
   dates: z.string().optional(),
   bullets: z.array(TailoredBulletSchema),
   relevance: z.number().min(0).max(1),
+  /** Provenance for the header itself when the user corrected it. */
+  provenanceIds: z.array(z.string()).default([]),
+  edited: z.boolean().default(false),
 });
 export type TailoredRole = z.infer<typeof TailoredRoleSchema>;
 

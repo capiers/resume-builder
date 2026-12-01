@@ -69,6 +69,27 @@ job_fetcher_extractor -> coverage -> resume_tailor -> format_renderer -> final c
 | `artifact_check` | tailored resume + provenance map | `ArtifactCheck` (per-line provenance and ATS findings) |
 | `format_renderer` | tailored resume | Markdown, plain text, DOCX, PDF + layout lint |
 
+## Editing a finished resume
+
+Any tailored resume can be edited in place from the Build screen (`/tailor` → **Edit resume**). Change
+the summary, skills, role titles, employers, dates, locations, and every achievement line; add new
+bullet lines or blank one to remove it.
+
+**Edits are attributed to you, not the model.** Saving a changed line appends a `user_answer`
+provenance record holding your new text verbatim, and keeps the original quote alongside it. So:
+
+- the audit trail stays truthful — it shows what you wrote and what the line came from;
+- grounding still passes honestly, rather than being bypassed;
+- the line is marked `edited` in the stored artifact and labelled in the preview.
+
+The app therefore still never originates a claim. It can let *you* assert something false, which is
+inherent to letting you type; the provenance tab makes clear which lines are yours.
+
+Saving is a local operation: no model call, and it re-runs the artifact check and layout lint so a
+broken document surfaces immediately. Exports then use the edited version — and while the editor has
+unsaved changes, the download buttons refuse with a message rather than silently handing over the
+pre-edit file.
+
 ## Output formats and templates
 
 Four export formats, all produced from the same tailored resume:
@@ -300,7 +321,7 @@ budgets, layout options, and DOCX/PDF byte validity.
 | Parser + profile + Q&A loop | Done |
 | Job URL pipeline + matching | Done |
 | Critic + tailor + renderer | Done |
-| Evaluation and guardrails | Done (152 tests) |
+| Evaluation and guardrails | Done (164 tests) |
 
 ## Deliberately not included yet
 
@@ -342,6 +363,7 @@ reference's address, a client's number in a bullet — is still removed. Deliber
 
 Verified on a real OpenRouter call: the outgoing body contained none of the name, email, phone or
 address, while `840ms` survived intact and the critique still score 70.
+
 
 
 

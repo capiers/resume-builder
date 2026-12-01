@@ -16,6 +16,7 @@ import {
   IconTarget,
 } from "@/components/icons";
 import { ResumeDocument } from "@/components/resume-document";
+import { draftFromResume, type ResumeEditDraft } from "@/lib/workers/resume-editor";
 import { EmptyState, PageHeader } from "@/components/ui";
 import type { CoverageMatrix, JobPostingSpec } from "@/lib/schemas/job";
 import type { ProvenanceMapEntry, ResumeStyle, TailoredResume } from "@/lib/schemas/tailored";
@@ -67,6 +68,11 @@ export default function TailorPage() {
   const [style, setStyle] = useState<ResumeStyle>("classic");
   const [result, setResult] = useState<TailorResponse | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [draft, setDraft] = useState<ResumeEditDraft | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editNotice, setEditNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("preview");
   const [loaded, setLoaded] = useState(false);
@@ -111,6 +117,20 @@ export default function TailorPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // `?edit=1` opens straight into the editor, which is also how a tester or a bookmark
+  // reaches it without clicking through a rebuild. A ref makes it apply once, so saving
+  // an edit does not immediately reopen the form.
+  const deepLinkApplied = useRef(false);
+  useEffect(() => {
+    if (deepLinkApplied.current || typeof window === "undefined") return;
+    if (new URLSearchParams(window.location.search).get("edit") !== "1") return;
+    if (!result) return;
+    deepLinkApplied.current = true;
+    setDraft(draftFromResume(result.resume));
+    setEditing(true);
+    setTab("preview");
+  }, [result]);
 
   async function analyzeJob() {
     setJobBusy(true);
@@ -158,6 +178,66 @@ export default function TailorPage() {
 
   const canAnalyze = url.trim().length > 8 || text.trim().length > 80;
 
+  function beginEdit() {
+    if (!result) return;
+    setDraft(draftFromResume(result.resume));
+    setEditing(true);
+    setEditError(null);
+    setEditNotice(null);
+    setTab("preview");
+  }
+
+  function cancelEdit() {
+    setEditing(false);
+    setDraft(null);
+    setEditError(null);
+  }
+
+  async function saveEdit() {
+    if (!draft || !result) return;
+    setSavingEdit(true);
+    setEditError(null);
+    setEditNotice(null);
+    try {
+      const data = await api<{
+        ok: boolean;
+        resume: TailoredResume;
+        provenanceMap: ProvenanceMapEntry[];
+        changed: number;
+        removed: number;
+        verification: { ok: boolean; findings: VerificationFinding[]; checkedLines: number };
+        lint: { warnings: string[]; pageEstimate: number; lineCount: number };
+        markdown: string;
+      }>("/api/edit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ edit: draft }),
+      });
+      setResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              resume: data.resume,
+              provenanceMap: data.provenanceMap,
+              verification: data.verification,
+              lint: data.lint,
+              markdown: data.markdown,
+            }
+          : prev,
+      );
+      setEditing(false);
+      setDraft(null);
+      setEditNotice(
+        data.changed === 0
+          ? "No changes to save."
+          : `Saved ${data.changed} change${data.changed === 1 ? "" : "s"}${data.removed > 0 ? `, removed ${data.removed} line${data.removed === 1 ? "" : "s"}` : ""}. Exports now use the edited version.`,
+      );
+    } catch (err) {
+      setEditError((err as Error).message);
+    } finally {
+      setSavingEdit(false);
+    }
+  }
   if (loaded && !hasProfile) {
     return (
       <>
@@ -537,12 +617,34 @@ export default function TailorPage() {
                   <div className="row row-between mb-16" style={{ gap: 10 }}>
                     <div className="row" style={{ gap: 6 }}>
                       {result.verification ? (
-                        <span className={`badge ${result.verification.ok ? "good" : "bad"}`}>
-                          {result.verification.ok ? <IconShield size={12} /> : <IconAlert size={12} />}
-                          {result.verification.ok
-                            ? `Verified \u00b7 ${result.verification.checkedLines} lines traced`
-                            : "Verification needs attention"}
-                        </span>
+                        (() => {
+                          const editedCount = result.resume.roles.reduce(
+                            (n, r) => n + r.bullets.filter((b) => b.edited).length,
+                            0,
+                          );
+                          // Once the user has rewritten lines, "Verified" would overstate the
+                          // check: their wording is their own assertion, not something traced
+                          // to a source. Say which is which.
+                          if (editedCount > 0) {
+                            return (
+                              <span
+                                className="badge warn"
+                                title="Lines you wrote are your own words, not copied from your profile; the rest still trace to their sources."
+                              >
+                                <IconShield size={12} />
+                                {editedCount} line{editedCount === 1 ? "" : "s"} written by you
+                              </span>
+                            );
+                          }
+                          return (
+                            <span className={`badge ${result.verification.ok ? "good" : "bad"}`}>
+                              {result.verification.ok ? <IconShield size={12} /> : <IconAlert size={12} />}
+                              {result.verification.ok
+                                ? `Verified \u00b7 ${result.verification.checkedLines} lines traced`
+                                : "Verification needs attention"}
+                            </span>
+                          );
+                        })()
                       ) : (
                         <span className="badge neutral" title="Verification ran when this resume was built.">
                           <IconShield size={12} />
@@ -565,31 +667,89 @@ export default function TailorPage() {
                         </span>
                       )}
                     </div>
-                    <div className="row" style={{ gap: 6 }}>
+                    <div className="row" style={{ gap: 8 }}>
+                      <button
+                        type="button"
+                        className={`button small ${editing ? "" : "secondary"}`}
+                        onClick={() => (editing ? cancelEdit() : beginEdit())}
+                        disabled={savingEdit}
+                      >
+                        {editing ? "Cancel editing" : "Edit resume"}
+                      </button>
+                      <span
+                        aria-hidden="true"
+                        style={{ width: 1, height: 20, background: "var(--line)" }}
+                      />
                       <span className="hint" style={{ display: "flex", alignItems: "center", gap: 4 }}>
                         <IconDownload size={12} />
                         Download
                       </span>
-                      {(
-                        [
-                          ["pdf", "PDF"],
-                          ["docx", "DOCX"],
-                          ["txt", "TXT"],
-                          ["md", "MD"],
-                        ] as const
-                      ).map(([format, label]) => (
-                        <a
-                          key={format}
-                          className={`button small ${format === "pdf" ? "primary" : "secondary"}`}
-                          href={`/api/export?format=${format}`}
-                        >
-                          {label}
-                        </a>
-                      ))}
+                      {editing
+                        ? (["PDF", "DOCX", "TXT", "MD"] as const).map((label) => (
+                            // A link cannot be truly disabled, so while editing these become
+                            // genuinely inert text with an explanation, rather than anchors
+                            // that look disabled but still navigate.
+                            <span
+                              key={label}
+                              className="button small secondary"
+                              aria-disabled="true"
+                              title="Save your changes before downloading, so the file matches what you see"
+                              style={{ opacity: 0.45, cursor: "not-allowed" }}
+                            >
+                              {label}
+                            </span>
+                          ))
+                        : (
+                            [
+                              ["pdf", "PDF"],
+                              ["docx", "DOCX"],
+                              ["txt", "TXT"],
+                              ["md", "MD"],
+                            ] as const
+                          ).map(([format, label]) => (
+                            <a
+                              key={format}
+                              className={`button small ${format === "pdf" ? "primary" : "secondary"}`}
+                              href={`/api/export?format=${format}`}
+                            >
+                              {label}
+                            </a>
+                          ))}
                     </div>
                   </div>
 
-                  <ResumeDocument resume={result.resume} />
+                  {editError && (
+                    <div className="alert bad mb-16" role="alert">
+                      {editError}
+                    </div>
+                  )}
+                  {editNotice && (
+                    <div className="alert good mb-16" role="status">
+                      {editNotice}
+                    </div>
+                  )}
+
+                  <ResumeDocument
+                    resume={result.resume}
+                    editing={editing}
+                    draft={draft ?? undefined}
+                    onDraftChange={setDraft}
+                  />
+
+                  {editing && draft && (
+                    <div className="row row-end mt-16" style={{ gap: 8 }}>
+                      <span className="hint" style={{ flex: 1 }}>
+                        Blank a line to remove it. Edits are recorded as your own words.
+                      </span>
+                      <button className="button ghost" onClick={cancelEdit} disabled={savingEdit}>
+                        Discard
+                      </button>
+                      <button className="button primary" onClick={saveEdit} disabled={savingEdit}>
+                        {savingEdit ? <span className="spin" /> : <IconCheck size={15} />}
+                        {savingEdit ? "Saving" : "Save changes"}
+                      </button>
+                    </div>
+                  )}
 
                   {result.verification && result.verification.findings.length > 0 && (
                     <div className="alert bad mt-16">
