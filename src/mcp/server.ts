@@ -444,7 +444,7 @@ export function createServer(): McpServer {
     {
       title: "Candidate profile",
       description:
-        "The master profile: identity, roles with their achievements, skills, education, and provenance.",
+        "The candidate's profile: identity, roles with their achievements, skills, education, and provenance.",
       mimeType: "application/json",
     },
     async (uri) => {
